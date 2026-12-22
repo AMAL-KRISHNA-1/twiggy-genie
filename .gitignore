@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+data/*.zip
+data/extracted/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+web/node_modules/
+web/.next/
