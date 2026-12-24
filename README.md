@@ -12,9 +12,14 @@ Twiggy Genie is a food ordering assistant backed by a commerce API and a remote 
 ## Local setup
 
 1. Copy `backend/.env.example` to `backend/.env` and set local credentials.
-2. Create a PostgreSQL database and apply `backend/app/db/schema.sql`.
-3. Install the backend package with `python -m pip install -e ./backend`.
-4. Run `python backend/scripts/seed.py` from the repository root to load `data/extracted/twiggy_genie_v1/{restaurants,dishes}.json`.
+2. Install the backend package with `python -m pip install -e "./backend[test]"`.
+3. Create a PostgreSQL database, then apply the schema and load the bundled dataset:
+   ```powershell
+   python backend/scripts/apply_schema.py
+   python backend/scripts/seed.py
+   ```
+
+Start the API with `uvicorn app.main:app --app-dir backend --reload`.
 
 Keep credentials in environment files; never commit secrets. The dataset archive and extracted files are ignored by Git.
 

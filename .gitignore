@@ -6,6 +6,7 @@ data/extracted/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+*.egg-info/
 .mypy_cache/
 .ruff_cache/
 .venv/
