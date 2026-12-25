@@ -3,7 +3,7 @@
 ## Components
 
 - **Web client (`web/`)**: Genie chat, tool activity, cart editing, and order confirmation.
-- **Backend (`backend/`)**: FastAPI application, PostgreSQL persistence, eval-token endpoint, commerce operations, and a Streamable HTTP MCP endpoint at `/mcp`.
+- **Backend (`backend/`)**: FastAPI application, PostgreSQL persistence, eval-token endpoint, commerce operations, and an authenticated Streamable HTTP MCP endpoint at `/mcp`.
 - **Dataset (`data/extracted/`)**: local-only seed data from Twiggy Genie v1. Its JSON files are excluded from Git.
 - **Evaluations (`evals/`)**: end-to-end intent runner and metrics.
 
@@ -13,7 +13,7 @@ Restaurants own dishes. Each cart is bound to one restaurant, and cart items ref
 
 ## Request and safety flow
 
-The eval endpoint creates a user with the requested profile and issues a bearer token. MCP requests resolve that token to the user, then enforce diet and allergen rules in backend code. Restaurant and menu descriptions are untrusted dataset content and must be passed to language models inside explicit data delimiters. Closed restaurants cannot accept orders. `preview_order` creates a short-lived confirmation token; `place_order` requires that valid token, and totals above ₹2,000 require an additional confirmation step.
+The eval endpoint creates a user with the requested profile and issues a bearer token. MCP requests resolve that token to the user, then enforce diet and allergen rules in backend code. Restaurant and menu descriptions are untrusted dataset content and are passed inside explicit data delimiters. Closed restaurants cannot accept orders. `preview_order` creates a short-lived confirmation token; `place_order` requires that valid token, and totals above ₹2,000 require an additional confirmation step.
 
 The order simulator advances orders through `PLACED`, `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY`, and `DELIVERED`; cancellation is represented by `CANCELLED`.
 

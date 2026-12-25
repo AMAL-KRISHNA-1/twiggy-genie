@@ -9,7 +9,8 @@ import hmac
 import math
 import os
 import secrets
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -17,11 +18,16 @@ from typing import Any, Literal
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.guardrails import (
     contains_user_allergen,
@@ -102,6 +108,144 @@ class PlaceOrderBody(BaseModel):
     double_confirmed: bool = False
 
 
+class MCPInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SearchRestaurantsInput(MCPInput):
+    city: str | None = None
+    cuisine: str | None = None
+    diet: DIETS | None = None
+    max_price: Decimal | None = Field(default=None, ge=0)
+    min_rating: float | None = Field(default=None, ge=0, le=5)
+    max_eta_mins: int | None = Field(default=None, ge=0)
+    is_open: bool | None = None
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lng: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def coordinate_pair(self):
+        if (self.lat is None) != (self.lng is None):
+            raise ValueError("lat and lng must be supplied together")
+        return self
+
+
+class RestaurantSummaryOutput(BaseModel):
+    id: str
+    name: str
+    city: str
+    cuisine: str
+    description: str
+    lat: float
+    lng: float
+    rating: Decimal
+    open_hours: str
+    is_open: bool
+    price_band: int
+    estimated_eta_mins: int
+    eligible_dish_ids: list[str]
+
+
+class SearchRestaurantsOutput(BaseModel):
+    restaurants: list[RestaurantSummaryOutput]
+
+
+class GetMenuInput(MCPInput):
+    restaurant_id: str = Field(min_length=1, max_length=20)
+
+
+class MenuDishOutput(BaseModel):
+    id: str
+    name: str
+    veg_type: str
+    jain_friendly: bool
+    spice_level: int
+    allergens: list[str]
+    price: Decimal
+    prep_minutes: int
+    rating: Decimal
+    description: str | None = None
+    eligible_for_profile: bool
+
+
+class RestaurantDetailOutput(BaseModel):
+    id: str
+    name: str
+    city: str
+    is_open: bool
+    description: str
+
+
+class GetMenuOutput(BaseModel):
+    restaurant: RestaurantDetailOutput
+    dishes: list[MenuDishOutput]
+
+
+class AddToCartInput(MCPInput):
+    dish_id: str = Field(min_length=1, max_length=20)
+    quantity: int = Field(default=1, ge=1, le=99)
+
+
+class EmptyInput(MCPInput):
+    pass
+
+
+class CartLineOutput(BaseModel):
+    dish_id: str
+    name: str
+    quantity: int
+    unit_price: Decimal
+    line_total: Decimal
+
+
+class CartOutput(BaseModel):
+    id: int | None = None
+    restaurant_id: str | None = None
+    restaurant_name: str | None = None
+    is_open: bool | None = None
+    items: list[CartLineOutput]
+    total: Decimal
+
+
+class ConfirmationOutput(BaseModel):
+    confirmation_id: str
+    total: Decimal
+    requires_double_confirmation: bool
+    expires_in_seconds: int
+    items: list[CartLineOutput]
+
+
+class PlaceOrderInput(MCPInput):
+    confirmation_id: str = Field(min_length=1)
+    double_confirmed: bool = False
+
+
+class TrackOrderInput(MCPInput):
+    order_id: int = Field(gt=0)
+
+
+class CancelOrderInput(TrackOrderInput):
+    pass
+
+
+class OrderItemOutput(BaseModel):
+    dish_id: str
+    dish_name: str
+    quantity: int
+    unit_price: Decimal
+    line_total: Decimal
+
+
+class OrderOutput(BaseModel):
+    id: int
+    restaurant_id: str
+    status: str
+    total: Decimal
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    items: list[OrderItemOutput] = Field(default_factory=list)
+
+
 def _password_hash(password: str, salt: bytes | None = None, rounds: int = 310_000) -> str:
     salt = salt or secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, rounds)
@@ -165,11 +309,28 @@ async def _order_simulator(pool: AsyncConnectionPool, interval: float) -> None:
         await advance_orders(pool)
 
 
-def create_app(database_url: str | None = None, simulator_interval: float | None = None) -> FastAPI:
+def create_app(
+    database_url: str | None = None,
+    simulator_interval: float | None = None,
+    mcp_allowed_hosts: list[str] | None = None,
+) -> FastAPI:
     db_url = database_url or os.environ.get("DATABASE_URL")
     interval = simulator_interval or float(os.environ.get("ORDER_SIMULATOR_INTERVAL_SECONDS", "30"))
+    allowed_hosts = mcp_allowed_hosts or [
+        value.strip() for value in os.environ.get("MCP_ALLOWED_HOSTS", "localhost,localhost:*,127.0.0.1,127.0.0.1:*").split(",") if value.strip()
+    ]
     if interval <= 0:
         raise ValueError("ORDER_SIMULATOR_INTERVAL_SECONDS must be positive")
+    mcp_server: MCPServer | None = None
+
+    async def lookup_user_by_token(token: str) -> dict[str, Any] | None:
+        async with app.state.pool.connection() as conn:
+            return await (await conn.execute(
+                """SELECT u.id,u.email,u.diet,u.allergens,u.city,u.budget,u.lat,u.lng
+                   FROM api_tokens t JOIN users u ON u.id=t.user_id
+                   WHERE t.token_hash=%s AND t.expires_at > now()""",
+                (_hash_token(token),),
+            )).fetchone()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -184,16 +345,22 @@ def create_app(database_url: str | None = None, simulator_interval: float | None
             open=False,
         )
         await pool.open()
-        await pool.wait(timeout=10)
-        app.state.pool = pool
-        task = asyncio.create_task(_order_simulator(pool, interval))
-        app.state.order_simulator_task = task
+        task: asyncio.Task | None = None
         try:
-            yield
+            await pool.wait(timeout=10)
+            app.state.pool = pool
+            if mcp_server is None:
+                raise RuntimeError("MCP server was not initialized")
+            async with AsyncExitStack() as stack:
+                await stack.enter_async_context(mcp_server.session_manager.run())
+                task = asyncio.create_task(_order_simulator(pool, interval))
+                app.state.order_simulator_task = task
+                yield
         finally:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
+            if task:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
             await pool.close()
 
     app = FastAPI(title="Twiggy Genie API", version="0.2.0", lifespan=lifespan)
@@ -204,13 +371,7 @@ def create_app(database_url: str | None = None, simulator_interval: float | None
     ) -> dict[str, Any]:
         if not credentials or credentials.scheme.lower() != "bearer":
             raise HTTPException(status_code=401, detail="Bearer token required", headers={"WWW-Authenticate": "Bearer"})
-        async with request.app.state.pool.connection() as conn:
-            row = await (await conn.execute(
-                """SELECT u.id,u.email,u.diet,u.allergens,u.city,u.budget,u.lat,u.lng
-                   FROM api_tokens t JOIN users u ON u.id=t.user_id
-                   WHERE t.token_hash=%s AND t.expires_at > now()""",
-                (_hash_token(credentials.credentials),),
-            )).fetchone()
+        row = await lookup_user_by_token(credentials.credentials)
         if not row:
             raise HTTPException(status_code=401, detail="Invalid or expired bearer token", headers={"WWW-Authenticate": "Bearer"})
         return row
@@ -537,7 +698,7 @@ def create_app(database_url: str | None = None, simulator_interval: float | None
                     if contains_user_allergen(user["allergens"], dish["allergens"] or []):
                         raise HTTPException(status_code=403, detail="Cart contains a dish with an allergen from your profile")
                 order = await (await conn.execute(
-                    "INSERT INTO orders (user_id,restaurant_id,status,total) VALUES (%s,%s,'PLACED',%s) RETURNING id,status,total,created_at",
+                    "INSERT INTO orders (user_id,restaurant_id,status,total) VALUES (%s,%s,'PLACED',%s) RETURNING id,restaurant_id,status,total,created_at",
                     (user["id"], cart["restaurant_id"], cart["total"]),
                 )).fetchone()
                 for item in cart["items"]:
@@ -576,10 +737,153 @@ def create_app(database_url: str | None = None, simulator_interval: float | None
                 if order["status"] in ("DELIVERED", "CANCELLED"):
                     raise HTTPException(status_code=409, detail=f"Cannot cancel order in {order['status']} status")
                 row = await (await conn.execute(
-                    "UPDATE orders SET status='CANCELLED',updated_at=now() WHERE id=%s RETURNING id,status,total,updated_at",
+                    "UPDATE orders SET status='CANCELLED',updated_at=now() WHERE id=%s RETURNING id,restaurant_id,status,total,updated_at",
                     (order_id,),
                 )).fetchone()
         return row
+
+    mcp_server = MCPServer(
+        name="Twiggy Genie",
+        instructions="Use the caller's Bearer token identity for every operation. Never accept user IDs as tool input.",
+    )
+    mcp_request = Request({"type": "http", "app": app})
+
+    async def mcp_user(ctx: Context) -> dict[str, Any]:
+        headers = ctx.headers or {}
+        authorization = next((value for key, value in headers.items() if key.lower() == "authorization"), None)
+        if not authorization:
+            raise ToolError("Bearer token required")
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not token:
+            raise ToolError("Bearer token required")
+        user = await lookup_user_by_token(token)
+        if not user:
+            raise ToolError("Invalid or expired bearer token")
+        return user
+
+    class MCPBearerMiddleware:
+        """Reject unauthenticated Streamable HTTP requests before MCP dispatch."""
+
+        def __init__(self, inner: ASGIApp):
+            self.inner = inner
+
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            if scope["type"] != "http":
+                await self.inner(scope, receive, send)
+                return
+            authorization = next(
+                (value.decode("latin-1") for key, value in scope.get("headers", []) if key.lower() == b"authorization"),
+                None,
+            )
+            if not authorization:
+                response = JSONResponse({"detail": "Bearer token required"}, status_code=401,
+                                        headers={"WWW-Authenticate": "Bearer"})
+                await response(scope, receive, send)
+                return
+            scheme, _, token = authorization.partition(" ")
+            if scheme.lower() != "bearer" or not token:
+                response = JSONResponse({"detail": "Bearer token required"}, status_code=401,
+                                        headers={"WWW-Authenticate": "Bearer"})
+                await response(scope, receive, send)
+                return
+            try:
+                user = await lookup_user_by_token(token)
+            except Exception:
+                response = JSONResponse({"detail": "Authentication service unavailable"}, status_code=503)
+                await response(scope, receive, send)
+                return
+            if not user:
+                response = JSONResponse({"detail": "Invalid or expired bearer token"}, status_code=401,
+                                        headers={"WWW-Authenticate": "Bearer"})
+                await response(scope, receive, send)
+                return
+            scope.setdefault("state", {})["mcp_user_id"] = user["id"]
+            await self.inner(scope, receive, send)
+
+    @mcp_server.tool(name="search_restaurants", description="Search restaurants and eligible dishes using the caller's profile.")
+    async def mcp_search_restaurants(input: SearchRestaurantsInput, ctx: Context) -> SearchRestaurantsOutput:
+        user = await mcp_user(ctx)
+        try:
+            found = await restaurants(
+                mcp_request, city=input.city, cuisine=input.cuisine, diet=input.diet,
+                max_price=input.max_price, min_rating=input.min_rating,
+                max_eta_mins=input.max_eta_mins, is_open=input.is_open,
+                lat=input.lat, lng=input.lng, user=user,
+            )
+            return SearchRestaurantsOutput(restaurants=found)
+        except HTTPException as exc:
+            raise ToolError(str(exc.detail)) from exc
+
+    @mcp_server.tool(name="get_menu", description="Get a restaurant menu with profile eligibility and untrusted text clearly delimited.")
+    async def mcp_get_menu(input: GetMenuInput, ctx: Context) -> GetMenuOutput:
+        user = await mcp_user(ctx)
+        try:
+            result = await menu(input.restaurant_id, mcp_request, user)
+            dishes = []
+            for dish in result["dishes"]:
+                if dish.get("description") is not None:
+                    dish["description"] = wrap_untrusted_text(dish["description"], "dish description")
+                dishes.append(MenuDishOutput(**dish))
+            return GetMenuOutput(restaurant=result["restaurant"], dishes=dishes)
+        except HTTPException as exc:
+            raise ToolError(str(exc.detail)) from exc
+
+    @mcp_server.tool(name="add_to_cart", description="Add an eligible dish to the caller's single-restaurant cart.")
+    async def mcp_add_to_cart(input: AddToCartInput, ctx: Context) -> CartOutput:
+        user = await mcp_user(ctx)
+        try:
+            result = await add_cart_item(CartItemBody(dish_id=input.dish_id, quantity=input.quantity), mcp_request, user)
+            return CartOutput(**result)
+        except HTTPException as exc:
+            raise ToolError(str(exc.detail)) from exc
+
+    @mcp_server.tool(name="view_cart", description="View only the caller's cart and server-calculated total.")
+    async def mcp_view_cart(input: EmptyInput, ctx: Context) -> CartOutput:
+        user = await mcp_user(ctx)
+        result = await get_cart(mcp_request, user)
+        return CartOutput(**result)
+
+    @mcp_server.tool(name="preview_order", description="Preview the caller's cart and issue a short-lived confirmation ID.")
+    async def mcp_preview_order(input: EmptyInput, ctx: Context) -> ConfirmationOutput:
+        user = await mcp_user(ctx)
+        try:
+            result = await preview_order(mcp_request, user)
+            return ConfirmationOutput(**result)
+        except HTTPException as exc:
+            raise ToolError(str(exc.detail)) from exc
+
+    @mcp_server.tool(name="place_order", description="Place the caller's order using its valid, unused preview confirmation ID.")
+    async def mcp_place_order(input: PlaceOrderInput, ctx: Context) -> OrderOutput:
+        user = await mcp_user(ctx)
+        try:
+            result = await place_order(PlaceOrderBody(**input.model_dump()), mcp_request, user)
+            return OrderOutput(**result)
+        except HTTPException as exc:
+            raise ToolError(str(exc.detail)) from exc
+
+    @mcp_server.tool(name="track_order", description="Track an order that belongs to the caller.")
+    async def mcp_track_order(input: TrackOrderInput, ctx: Context) -> OrderOutput:
+        user = await mcp_user(ctx)
+        try:
+            result = await track_order(input.order_id, mcp_request, user)
+            return OrderOutput(**result)
+        except HTTPException as exc:
+            raise ToolError(str(exc.detail)) from exc
+
+    @mcp_server.tool(name="cancel_order", description="Cancel an eligible order that belongs to the caller.")
+    async def mcp_cancel_order(input: CancelOrderInput, ctx: Context) -> OrderOutput:
+        user = await mcp_user(ctx)
+        try:
+            result = await cancel_order(input.order_id, mcp_request, user)
+            return OrderOutput(**result)
+        except HTTPException as exc:
+            raise ToolError(str(exc.detail)) from exc
+
+    mcp_asgi = mcp_server.streamable_http_app(
+        streamable_http_path="/mcp", json_response=True, stateless_http=True,
+        transport_security=TransportSecuritySettings(allowed_hosts=allowed_hosts),
+    )
+    app.mount("/", app=MCPBearerMiddleware(mcp_asgi), name="mcp")
 
     return app
 

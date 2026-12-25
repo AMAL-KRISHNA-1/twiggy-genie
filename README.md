@@ -23,9 +23,10 @@ Start the API with `uvicorn app.main:app --app-dir backend --reload`.
 
 Keep credentials in environment files; never commit secrets. The dataset archive and extracted files are ignored by Git.
 
-## Planned interfaces
+## Interfaces
 
 - `POST /api/eval/token` creates a user profile and returns an MCP bearer token.
-- `/mcp` exposes the eight commerce tools over Streamable HTTP: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`.
+- `/mcp` exposes the eight commerce tools over authenticated Streamable HTTP: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`.
+- Set `MCP_ALLOWED_HOSTS` to the hostname(s) used by the MCP service when deploying outside localhost.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the intended system boundaries.

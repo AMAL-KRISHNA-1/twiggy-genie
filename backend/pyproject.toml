@@ -13,7 +13,7 @@ dependencies = [
     "pydantic[email]>=2.8",
     "psycopg[binary,pool]>=3.2",
     "sqlalchemy[asyncio]>=2.0",
-    "mcp>=1.0",
+    "mcp>=2.0",
     "python-dotenv>=1.0",
 ]
 
