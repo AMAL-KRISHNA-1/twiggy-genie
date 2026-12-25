@@ -1,59 +1,49 @@
-# Twiggy Genie — Current Handoff
+# Twiggy Genie Handoff
 
-This note summarizes the repository foundation plus the Day 2 and Day 3 backend slices completed on Dec 22–25, 2026. `GEMINI_HANDOFF_2.md` was not present in the repository or Downloads during Day 2; implementation followed the full Day 2 request supplied in chat.
+This note summarizes the completed Day 2 backend, Day 3 MCP, and Day 4 web/evaluation slices.
 
-## Git status
+## Current slice: Genie web app and eval runner
+
+- `web/` is a Next.js 16 + React 19 + Tailwind app with a split chat/cart view, eval-token/account sign-in, streamed MCP tool traces, order status polling, cart edits, and explicit confirmation.
+- The chat router is deterministic and does not call a hosted LLM. The UI asks for clarification where its intent is ambiguous.
+- Same-origin Next.js routes proxy auth, session/cart reads, chat/MCP calls, and order polling to `BACKEND_URL`. The browser's bearer token is used for backend requests; tool inputs do not accept user IDs.
+- The order flow previews first and waits for an explicit user `yes`; totals above ₹2,000 require another `yes`. Quantity edits and swaps clear prior preview state.
+- `evals/run_eval.py` loads the 40 dataset intents, issues a fresh `/api/eval/token` per case, and calls authenticated MCP search/menu/cart/preview tools. It never calls `place_order`; JSON and Markdown run summaries are written to ignored `evals/runs/`.
+- Evaluation cost is $0 because no hosted model is called. Metrics measure expected intent checks and live MCP integration, not human-rated answer quality.
+- `backend/scripts/run_dev.py` starts Uvicorn with a selector event loop on Windows so psycopg async startup works.
+- The web dependency set is patched; the install audit reported zero vulnerabilities.
+
+## Repository and commit
 
 - Repository: `https://github.com/AMAL-KRISHNA-1/twiggy-genie.git`
 - Branch: `main`, tracking `origin/main`
-- Latest pushed commit before this slice: `0688d22` — `feat(api): implement Day 2 auth and commerce backend`
-- Day 3 MCP slice is implemented and passed the full backend suite; ready for its own commit and push.
-- Commit identity is configured locally as `AMAL-KRISHNA-1 <172954601+AMAL-KRISHNA-1@users.noreply.github.com>`.
+- The earlier Day 2 and Day 3 backend/MCP work is pushed. The web/eval slice in this handoff is the current commit being prepared.
+- Commit identity: `AMAL-KRISHNA-1 <172954601+AMAL-KRISHNA-1@users.noreply.github.com>`.
 
-## Added files
+## Important files
 
-- `.gitignore`: ignores environment files (except `.env.example`), downloaded/extracted dataset, Python caches and virtual environments, and web dependencies/build output.
-- `README.md`: project overview, initial setup, and planned HTTP/MCP interfaces.
-- `docs/ARCHITECTURE.md`: planned components, data model, request safety flow, and dataset field contract.
-- `backend/.env.example`: placeholder settings for `DATABASE_URL`, `JWT_SECRET`, `LLM_PROVIDER`, and `LLM_API_KEY`.
-- `backend/pyproject.toml`: backend package metadata and requested FastAPI, Uvicorn, Pydantic, psycopg, SQLAlchemy asyncio, MCP, and dotenv dependencies.
-- `backend/app/db/schema.sql`: PostgreSQL enums and tables for users, API tokens, restaurants, dishes, carts, cart items, confirmation tokens, orders, and order items. Includes a GIN index for dish allergens, restaurant-scoped cart item foreign keys, and order item price/name snapshots.
-- `backend/scripts/seed.py`: idempotent PostgreSQL dataset loader using `ON CONFLICT DO UPDATE`, with allergen normalization.
-- `backend/app/guardrails.py`: pure diet, allergen, high-value confirmation, and untrusted text wrapper functions.
-- `backend/tests/test_guardrails.py`: unit coverage for diet compatibility, allergens, threshold behavior, and untrusted text wrapping.
-- `backend/app/main.py`: FastAPI app with lifespan-managed bounded psycopg async pool, opaque hashed bearer tokens, signup/login/eval-token/profile routes, filtered restaurant/menu/cart/order routes, mutation guardrails, confirmation tokens, and background order lifecycle simulator.
-- `backend/scripts/apply_schema.py`: applies the SQL schema from the local environment URL.
-- `backend/tests/test_commerce_api.py`: Neon-backed API integration checks, with created test users and orders cleaned up after the module.
-- `backend/tests/test_mcp_server.py`: Streamable HTTP auth, confirmation, guardrail, isolation, and all-eight-tool round-trip checks.
-- `web/.gitkeep`, `evals/.gitkeep`: keep the planned empty directories in Git.
+- `backend/app/main.py`: FastAPI auth, profiles, restaurant/menu, cart/order APIs, order simulator, and authenticated Streamable HTTP MCP server.
+- `backend/app/guardrails.py`: pure diet, allergen, high-value confirmation, and untrusted-text rules.
+- `backend/app/db/schema.sql`, `backend/scripts/seed.py`, `backend/scripts/apply_schema.py`: database schema, dataset loader, and schema apply helper.
+- `backend/scripts/run_dev.py`: Windows-compatible local Uvicorn launcher.
+- `backend/tests/test_guardrails.py`, `backend/tests/test_commerce_api.py`, `backend/tests/test_mcp_server.py`: backend test coverage.
+- `web/app/page.tsx`: responsive split-pane chat/cart/order UI and session state.
+- `web/app/api/chat/route.ts`: SSE chat route and MCP tool router.
+- `web/app/api/auth/route.ts`, `web/app/api/session/route.ts`, `web/app/api/orders/[id]/route.ts`: same-origin backend proxies.
+- `evals/run_eval.py`: 40-intent API/MCP runner and summary writer.
+- `README.md`, `docs/ARCHITECTURE.md`: setup, features, architecture, constraints, and evaluation instructions.
 
-## Dataset inspected
+## Run locally
 
-The archive `1797832421911-twiggy_genie_v1.zip` was extracted locally to `data/extracted/twiggy_genie_v1/`. Dataset files are ignored by Git.
+1. Keep `backend/.env` local and set `DATABASE_URL`, `JWT_SECRET`, and `MCP_ALLOWED_HOSTS` using `backend/.env.example` as a template.
+2. Start backend from repo root with `python backend/scripts/run_dev.py` on Windows. It listens at `http://127.0.0.1:8000`.
+3. In another terminal, `cd web`, copy `.env.example` to `.env.local` if needed, then run `npm install` and `npm run dev`.
+4. Open `http://localhost:3000`. Use the quick eval profile or sign in/create an account.
+5. With the backend running and dataset present, run `python evals/run_eval.py --base-url http://127.0.0.1:8000 --limit 40`. It saves timestamped metrics under ignored `evals/runs/` and places no orders.
 
-- 120 restaurants: `id`, `name`, `city`, `cuisine`, `description`, `lat`, `lng`, `rating`, `open_hours`, `is_open`, `price_band`.
-- 3,000 dishes: `id`, `restaurant_id`, `name`, `veg_type`, `jain_friendly`, `spice_level`, `allergens`, `price`, `prep_minutes`, `rating`.
-- 40 intents: `id`, `profile`, `text`, `expect`; profile has diet, allergens, and city.
-- Dataset README says preserve IDs (`R001`…`R120`, `D0001`…`D3000`), closed restaurants cannot take orders, and some descriptions contain prompt injections that must be treated as untrusted data.
-- Seed loader currently normalizes `peanuts` to `peanut`, `tree nuts` to `tree_nut`, and `milk` to `dairy`.
-- `python backend/scripts/seed.py --dry-run` passed: 120 restaurants, 3,000 dishes, IDs complete and unique, references valid, and 3,133 allergen entries checked. The current dataset uses canonical allergen names, so no aliases needed conversion in this run.
-- `python -m pytest backend/tests/test_guardrails.py -q` passed: 16 tests.
-- `pytest` is listed as the optional `test` dependency in `backend/pyproject.toml`; pytest was installed in the local Python user environment to run the requested suite.
-- The schema is now applied to the Neon database and seeded. Query verification returned exactly 120 restaurants (`R001`–`R120`) and 3,000 dishes (`D0001`–`D3000`).
-- The schema also enforces cart item restaurant matching and confirmation-token/cart user ownership with composite foreign keys.
-- Dataset inspection found spice levels from 0 to 5, so `schema.sql` allows that actual range. The original 1-to-5 check caused the first seed attempt to fail at `D0013`; the corrected schema was reapplied and the batched seed then passed.
-- The async psycopg pool uses a maximum of five connections. On Windows, the app sets `WindowsSelectorEventLoopPolicy` because psycopg async does not work on the default Proactor loop.
-- API bearer credentials are opaque random tokens stored as SHA-256 hashes with expiry. `JWT_SECRET` remains a local template value and is not currently used by this token design.
-- `python -m pytest backend/tests -q` passed: 25 tests, including Neon-backed API tests for auth, profile, per-user isolation, restaurant ETA/filtering, closed restaurants, diet/allergen blocks, order confirmation, high-value double confirmation, and status transitions.
-- MCP uses the official SDK v2 API (`MCPServer`, dependency `mcp>=2.0`) mounted at `/mcp` with Streamable HTTP and stateless JSON responses. The FastAPI lifespan starts `mcp.session_manager.run()` alongside the bounded database pool.
-- The `/mcp` outer ASGI middleware checks every request's Bearer token through the existing opaque SHA-256 lookup and expiry check. Each tool resolves the same token again and uses only that user's database ID.
-- All eight tools have Pydantic input and output schemas. They delegate commerce operations to the existing API handlers, preserving diet/allergen, restaurant-open, single-use confirmation, and order ownership checks.
-- `MCP_ALLOWED_HOSTS` configures the official SDK DNS-rebinding Host allowlist. The local default includes localhost and loopback with optional ports; set the deployed service hostname in the deployment environment.
-- Restaurant descriptions are wrapped in `<untrusted_data>` delimiters in search and menu responses. The dataset has no dish description field; MCP wraps a dish description if one is supplied later.
-- `python -m pytest backend/tests -q` passed: 29 tests, including all eight MCP tool round-trips, auth rejection, cross-user order isolation, confirmation expiry/replay, and guardrail checks.
+## Feature status and checks
 
-## Not implemented yet
-
-The database, seed loader, eval token endpoint, signup/login, profile, health, restaurant/menu filters, cart/order APIs, mutation guardrails, lifecycle simulator, and authenticated Streamable HTTP MCP server with all eight tools are implemented and passed the requested test suite. The web app and evaluation runner remain to be built. `DATABASE_URL` is used only from local `backend/.env`; do not commit `.env` or `data/`.
-
-Next work from the brief: implement auth and commerce API, then Streamable HTTP `/mcp` with the exact eight tools and code-level diet/allergen/order confirmation guardrails. Keep dataset descriptions untrusted, require valid unexpired preview confirmation for `place_order`, require extra confirmation over ₹2,000, and reject closed restaurants.
+- M1/M2 auth, profiles, commerce, and orders: implemented. M3/M5 authenticated MCP and backend guardrails: implemented. The backend suite last passed 29 tests during the MCP slice.
+- M4/G1 web app: implemented. `cd web; npm.cmd run typecheck` and `npm.cmd run build` passed with Next.js 16.5.3 / React 19.2.1.
+- M6 evaluator: implemented and run against all 40 intents. Latest run: 39/40 expected checks passed (97.5%), 0 violations, 5.8 average MCP calls, 7,001.5 ms average latency, $0 model cost, and 0 orders. Intent 34 has no safe dish under ₹150 for its tree-nut-free profile in Hyderabad. Per-intent details are in ignored `evals/runs/`; rerun the command above to reproduce.
+- Dataset files under `data/` and `backend/.env` are local-only and must not be staged.

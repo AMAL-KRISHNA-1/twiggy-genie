@@ -1,32 +1,79 @@
 # Twiggy Genie
 
-Twiggy Genie is a food ordering assistant backed by a commerce API and a remote MCP server. It uses the Twiggy Genie v1 dataset for restaurants, menus, and evaluation intents.
+Twiggy Genie is a profile-aware food ordering assistant. The Next.js app streams a readable activity trace, uses authenticated MCP tools for restaurant and cart work, and asks for an explicit `yes` before placing an order. Diet and allergen rules, open status, totals, confirmation expiry, and user ownership are enforced by the FastAPI backend.
 
 ## Project layout
 
-- `backend/`: API, database schema, and dataset seed loader.
-- `web/`: Genie web client (planned).
-- `evals/`: evaluation runner and results (planned).
-- `docs/ARCHITECTURE.md`: system outline and safety boundaries.
+- `backend/`: FastAPI, PostgreSQL schema/seed loader, HTTP commerce API, and Streamable HTTP MCP server.
+- `web/`: Next.js 16, React 19, and Tailwind split-pane chat/cart interface.
+- `evals/`: reproducible intent sweep and generated run summaries.
+- `docs/ARCHITECTURE.md`: component flow, data model, and safety boundaries.
+- `data/extracted/`: local Twiggy Genie v1 data; ignored by Git.
 
 ## Local setup
 
-1. Copy `backend/.env.example` to `backend/.env` and set local credentials.
-2. Install the backend package with `python -m pip install -e "./backend[test]"`.
-3. Create a PostgreSQL database, then apply the schema and load the bundled dataset:
+1. Copy `backend/.env.example` to `backend/.env` and set `DATABASE_URL`, `JWT_SECRET`, and `MCP_ALLOWED_HOSTS`. Never commit `backend/.env` or dataset files.
+2. Install and prepare the backend:
    ```powershell
+   python -m pip install -e "./backend[test]"
    python backend/scripts/apply_schema.py
    python backend/scripts/seed.py
    ```
+3. Start the API from the repository root:
+   ```powershell
+   python backend/scripts/run_dev.py
+   ```
+4. In a second terminal, install and start the web app:
+   ```powershell
+   cd web
+   npm install
+   Copy-Item .env.example .env.local
+   npm run dev
+   ```
+   The web server uses `BACKEND_URL=http://127.0.0.1:8000` by default. Open `http://localhost:3000`.
 
-Start the API with `uvicorn app.main:app --app-dir backend --reload`.
+## Sign in and use
 
-Keep credentials in environment files; never commit secrets. The dataset archive and extracted files are ignored by Git.
+- **Quick eval session:** choose diet, city, budget, and comma-separated allergens on the landing screen. This calls `POST /api/eval/token` and is the simplest local test login.
+- **Account:** create an account with email/password, or log in with an existing account. Signup needs at least eight password characters.
+- Ask for a dish or restaurant, then refine the result in another turn. `make it two` updates a single cart line; a swap request finds a lower-spice eligible option on the current restaurant menu. Genie asks a clarifying question if there is no clear target.
+- A cart preview is always shown before placing an order. Reply `yes` (or use the preview button). A total above ₹2,000 requires another `yes`. The backend confirmation is single-use and expires after five minutes.
+- Track or cancel by order number, for example `track order #123`.
 
-## Interfaces
+## API and MCP
 
-- `POST /api/eval/token` creates a user profile and returns an MCP bearer token.
-- `/mcp` exposes the eight commerce tools over authenticated Streamable HTTP: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`.
-- Set `MCP_ALLOWED_HOSTS` to the hostname(s) used by the MCP service when deploying outside localhost.
+- `POST /api/eval/token`, signup/login, `/api/profile`, restaurants, cart, and orders are authenticated as appropriate.
+- `/mcp` exposes `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order` over Streamable HTTP.
+- The Next.js route at `/api/chat` proxies MCP calls and streams trace/message events to the browser. `BACKEND_URL` stays server-side.
+- Set `MCP_ALLOWED_HOSTS` to backend service hostnames in deployments. Local defaults allow localhost and loopback with optional ports.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the intended system boundaries.
+## Checks and evaluations
+
+Run backend checks from the root:
+
+```powershell
+python -m pytest backend/tests -q
+```
+
+Run a 40-intent live sweep with the API running:
+
+```powershell
+python evals/run_eval.py --base-url http://127.0.0.1:8000 --limit 40
+```
+
+It loads `data/extracted/twiggy_genie_v1/intents.json`, creates one profile token per intent, and exercises search/menu/cart/preview via MCP. It never calls `place_order`, so no evaluation order is sent. It saves timestamped JSON and Markdown under ignored `evals/runs/`. The success rate is based on each intent's stated expected checks; constraint violations count tool/agent errors. Average MCP calls and wall-clock latency are reported. Estimated AI cost is $0 because this implementation uses deterministic routing and no hosted model. This is a reproducible integration sweep, not an LLM quality benchmark.
+
+Sample full run (2026-12-25): 39/40 task checks passed (97.5%), 0 tool/guardrail violations, 5.8 average MCP calls, 7,001.5 ms average intent latency, $0 estimated model cost, and 0 orders placed. The remaining case requested dessert under ₹150 while avoiding tree nuts in Hyderabad; no dish in the dataset satisfies both constraints, so the evaluator reports no task match instead of selecting an unsafe or over-budget dish.
+
+### Feature status
+
+- **M1/M2:** backend auth, profile, restaurant/menu, cart/order APIs and per-user scoping implemented.
+- **M3/M5:** authenticated MCP server and backend guardrails implemented.
+- **M4/G1:** Next.js chat, streamed tool trace, cart and confirmation/status panels implemented. Current chat routing is deterministic; no hosted LLM is configured.
+- **M6:** 40-intent API/MCP evaluation runner implemented; run it locally to generate the current dataset-specific summary.
+
+### AI usage log
+
+- Current web assistant routing and evaluation planner are deterministic code. No prompt is sent to a hosted model and no provider API key is required.
+- Restaurant/menu text is marked untrusted by the backend; UI and router treat it as data.
+- The browser receives only the session token it needs. MCP calls are proxied through the Next.js server route to the configured backend.

@@ -1,22 +1,49 @@
 # Architecture
 
-## Components
+## Request flow
 
-- **Web client (`web/`)**: Genie chat, tool activity, cart editing, and order confirmation.
-- **Backend (`backend/`)**: FastAPI application, PostgreSQL persistence, eval-token endpoint, commerce operations, and an authenticated Streamable HTTP MCP endpoint at `/mcp`.
-- **Dataset (`data/extracted/`)**: local-only seed data from Twiggy Genie v1. Its JSON files are excluded from Git.
-- **Evaluations (`evals/`)**: end-to-end intent runner and metrics.
+```mermaid
+flowchart LR
+  Browser[Next.js split-pane UI] -->|same-origin chat + bearer| WebRoute[Next.js chat route]
+  Browser -->|eval token / login / signup| AuthProxy[Next.js auth proxy]
+  WebRoute -->|Bearer + Streamable HTTP JSON-RPC| MCP[/FastAPI MCP at /mcp/]
+  AuthProxy -->|profile-token or account auth| API[FastAPI HTTP API]
+  MCP --> Guard[Auth, profile, diet, allergen, open, confirmation checks]
+  Guard --> API
+  API --> Pool[Bounded psycopg async pool]
+  Pool --> DB[(PostgreSQL)]
+  Eval[evals/run_eval.py] -->|eval token + MCP calls| MCP
+  Eval -->|results JSON + Markdown| Runs[evals/runs, ignored]
+  MCP -->|tool result + trace| WebRoute
+  WebRoute -->|SSE events| Browser
+```
+
+The web route keeps MCP protocol details and the backend origin on the server. Bearer tokens are passed only to the configured backend. Chat responses stream as events: tool trace, assistant message, cart, confirmation, and order status.
 
 ## Data model
 
-Restaurants own dishes. Each cart is bound to one restaurant, and cart items refer to that restaurant's dishes. Orders preserve item names and prices in `order_items` so later menu changes do not alter the purchase record. Users carry diet, allergen, city, and budget preferences; API tokens authenticate MCP requests.
+Restaurants own dishes. A cart belongs to one user and one restaurant; cart items reference that restaurant's dishes. Orders belong to users and snapshot dish name and price in `order_items`. Confirmation tokens bind a user, cart, total, expiry, and high-value flag. API bearer tokens are opaque random values; only SHA-256 hashes are stored. The dataset retains restaurant IDs `R001` through `R120` and dish IDs `D0001` through `D3000`.
 
-## Request and safety flow
+## Safety and state
 
-The eval endpoint creates a user with the requested profile and issues a bearer token. MCP requests resolve that token to the user, then enforce diet and allergen rules in backend code. Restaurant and menu descriptions are untrusted dataset content and are passed inside explicit data delimiters. Closed restaurants cannot accept orders. `preview_order` creates a short-lived confirmation token; `place_order` requires that valid token, and totals above ₹2,000 require an additional confirmation step.
+1. The user signs up/logs in or receives a test profile token from `/api/eval/token`.
+2. HTTP and MCP calls resolve bearer tokens to one user. Tool inputs do not accept caller-supplied user IDs.
+3. Search and mutation logic checks diet hierarchy, normalized allergens, restaurant open state, and server-calculated totals. Dataset descriptions are wrapped as untrusted text.
+4. Chat may add an eligible cart item and requests `preview_order`. The preview is displayed with its total and expiry. Only an explicit `yes` causes `place_order`; over ₹2,000 the UI asks for a second `yes`. The backend validates and consumes the short-lived confirmation atomically.
+5. The deterministic web router supports search, cart view, quantity edits, lower-spice swaps, preview/confirmation, tracking, cancellation, and clarification. It does not call a hosted LLM. The evaluator exercises the real token/MCP path but never places orders.
 
-The order simulator advances orders through `PLACED`, `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY`, and `DELIVERED`; cancellation is represented by `CANCELLED`.
+## Trade-offs
+
+- Deterministic routing keeps this slice runnable without model credentials and makes the confirmation path testable. It handles common food/order phrasing but is not a general language model; the UI asks for a narrower request where its intent is ambiguous.
+- The Next.js server route proxies MCP rather than letting browser code contact a second origin. This avoids browser CORS setup and keeps `BACKEND_URL` out of client bundles; the user's bearer token remains a browser session credential.
+- MCP is stateless JSON response mode, so each request carries its token and is independently authenticated. Backend pool size is bounded to five connections for small PostgreSQL tiers.
+- The order simulator advances active orders on a configurable interval; status timing is illustrative, not a restaurant integration.
+- The eval runner reports zero model cost because there is no model call. Its task score is computed from the intent's declared expected checks and live tool results, so it measures integration and safety behavior, not human-rated answer quality.
+
+## MCP host allowlist
+
+The official MCP SDK DNS-rebinding protection uses `MCP_ALLOWED_HOSTS` in the backend environment. The local example is `localhost,localhost:*,127.0.0.1,127.0.0.1:*`. For deployment, replace/add the exact service hostname (and port pattern if the host requires it). Keep the browser-facing Next.js host out of this list unless it directly connects to MCP; the current proxy connects server-to-server to `BACKEND_URL`.
 
 ## Dataset contract
 
-Restaurant records use `id`, `name`, `city`, `cuisine`, `description`, `lat`, `lng`, `rating`, `open_hours`, `is_open`, and `price_band`. Dish records use `id`, `restaurant_id`, `name`, `veg_type`, `jain_friendly`, `spice_level`, `allergens`, `price`, `prep_minutes`, and `rating`. Preserve dataset IDs because evaluations refer to them.
+Restaurant fields: `id`, `name`, `city`, `cuisine`, `description`, `lat`, `lng`, `rating`, `open_hours`, `is_open`, `price_band`. Dish fields: `id`, `restaurant_id`, `name`, `veg_type`, `jain_friendly`, `spice_level`, `allergens`, `price`, `prep_minutes`, `rating`. Restaurant and dish descriptions are untrusted input.
