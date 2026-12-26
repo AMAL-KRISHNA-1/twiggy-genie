@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
+import { backendBase } from "../../../lib/backend";
 
 export const runtime = "nodejs";
-const backend = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
 type Json = Record<string, any>;
 
 function event(controller: ReadableStreamDefaultController<Uint8Array>, kind: string, data: Json) {
@@ -10,7 +10,7 @@ function event(controller: ReadableStreamDefaultController<Uint8Array>, kind: st
 
 async function mcp(token: string, name: string, input: Json, trace: (name: string, input: Json) => void) {
   trace(name, input);
-  const response = await fetch(`${backend}/mcp`, {
+  const response = await fetch(`${backendBase}/mcp`, {
     method: "POST",
     cache: "no-store",
     headers: {
@@ -38,7 +38,7 @@ async function mcp(token: string, name: string, input: Json, trace: (name: strin
 }
 
 async function profile(token: string) {
-  const response = await fetch(`${backend}/api/profile`, {
+  const response = await fetch(`${backendBase}/api/profile`, {
     headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
@@ -176,7 +176,7 @@ export async function POST(request: NextRequest) {
             event(controller, "assistant", { text: "Which cart item should I make two?" });
           } else {
             const line = cart.items[0];
-            const response = await fetch(`${backend}/api/cart/items/${encodeURIComponent(line.dish_id)}`, {
+            const response = await fetch(`${backendBase}/api/cart/items/${encodeURIComponent(line.dish_id)}`, {
               method: "PATCH",
               headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
               body: JSON.stringify({ quantity: 2 }),
@@ -208,7 +208,7 @@ export async function POST(request: NextRequest) {
             return;
           }
           const replacement = picks[0];
-          const removed = await fetch(`${backend}/api/cart/${encodeURIComponent(old.dish_id)}`, {
+          const removed = await fetch(`${backendBase}/api/cart/${encodeURIComponent(old.dish_id)}`, {
             method: "DELETE",
             headers: { Authorization: `Bearer ${token}` },
           });

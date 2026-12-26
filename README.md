@@ -37,6 +37,7 @@ Twiggy Genie is a profile-aware food ordering assistant. The Next.js app streams
 - Frontend: [twiggy-genie-zeta-henna.vercel.app](https://twiggy-genie-zeta-henna.vercel.app)
 - Backend and MCP: [twiggy-genie-xv14.onrender.com](https://twiggy-genie-xv14.onrender.com)
 - Set the Render service's `MCP_ALLOWED_HOSTS` to include `twiggy-genie-xv14.onrender.com`; otherwise MCP requests can be rejected by the SDK host check. Render's free tier may cold start, so the first API/MCP request can take noticeably longer.
+- Server routes use `BACKEND_URL` when configured. In a Vercel runtime with no override, they default to the Render backend above; local development defaults to `http://127.0.0.1:8000`.
 - Incognito end-to-end verification: Order **#33** was placed after preview confirmation and polled to **ACCEPTED**; the run showed **21 MCP calls**.
 
 ## Sign in and use

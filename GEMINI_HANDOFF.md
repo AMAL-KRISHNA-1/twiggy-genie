@@ -13,6 +13,7 @@ This note summarizes the completed Day 2 backend, Day 3 MCP, and Day 4 web/evalu
 - Evaluation cost is $0 because no hosted model is called. Metrics measure expected intent checks and live MCP integration, not human-rated answer quality.
 - `backend/scripts/run_dev.py` starts Uvicorn with a selector event loop on Windows so psycopg async startup works.
 - The web dependency set is patched; the install audit reported zero vulnerabilities.
+- Auth/session/chat/order proxies share a server-only backend URL resolver. It uses `BACKEND_URL`, defaults to Render in Vercel, and defaults to loopback locally; auth failures return a readable cold-start/backend error.
 - Live frontend: `https://twiggy-genie-zeta-henna.vercel.app`; backend/MCP: `https://twiggy-genie-xv14.onrender.com`. Render `MCP_ALLOWED_HOSTS` must include `twiggy-genie-xv14.onrender.com`, and free-tier cold starts can delay the first request.
 - Incognito E2E verification placed Order #33, then polled it to `ACCEPTED` with 21 MCP calls.
 

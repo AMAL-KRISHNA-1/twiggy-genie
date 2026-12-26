@@ -13,6 +13,12 @@ type Order = { id: number; status: string; total?: number };
 const makeId = () => Math.random().toString(36).slice(2);
 const money = (value: number) => `₹${Number(value ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
+function responseMessage(data: any, fallback: string) {
+  if (typeof data?.detail === "string") return data.detail;
+  if (Array.isArray(data?.detail)) return data.detail.map((item: any) => item.msg).filter(Boolean).join("; ") || fallback;
+  return fallback;
+}
+
 export default function Home() {
   const [token, setToken] = useState("");
   const [diet, setDiet] = useState("veg");
@@ -60,7 +66,7 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, [token, order?.id, order?.status]);
 
-  async function loadSession(value: string) {
+  async function loadSession(value: string): Promise<Record<string, any> | null> {
     try {
       const response = await fetch("/api/session", { headers: { Authorization: `Bearer ${value}` } });
       const data = await response.json();
@@ -72,16 +78,26 @@ export default function Home() {
       setBudget(String(data.profile.budget));
       setAllergens((data.profile.allergens ?? []).join(", "));
       setNotice("");
+      return data.profile;
     } catch (error) {
       setToken("");
       window.localStorage.removeItem("genie-token");
       setNotice(error instanceof Error ? error.message : "Could not restore session");
+      return null;
     }
   }
 
   async function authenticate(action: "eval" | "login" | "signup", event?: FormEvent) {
     event?.preventDefault();
     setNotice("");
+    if (action !== "eval" && (!email.trim() || !password)) {
+      setNotice("Enter both email and password.");
+      return;
+    }
+    if (action === "signup" && password.length < 8) {
+      setNotice("Use a password with at least 8 characters.");
+      return;
+    }
     setBusy(true);
     try {
       const preferences = {
@@ -91,7 +107,7 @@ export default function Home() {
         allergens: allergens.split(",").map((value) => value.trim()).filter(Boolean),
       };
       const credentials = action === "eval" ? preferences : {
-        email,
+        email: email.trim(),
         password,
         ...(action === "signup" ? preferences : {}),
       };
@@ -100,12 +116,13 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, ...credentials }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "Sign in failed");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(responseMessage(data, "Sign in failed"));
       setToken(data.token);
       window.localStorage.setItem("genie-token", data.token);
-      await loadSession(data.token);
-      setMessages([{ id: makeId(), role: "genie", text: `Profile ready: ${diet} in ${city}. What are you looking for?` }]);
+      const loadedProfile = await loadSession(data.token);
+      if (!loadedProfile) throw new Error("Sign in was accepted, but the profile could not load. Wait a moment and try again.");
+      setMessages([{ id: makeId(), role: "genie", text: `Signed in as ${loadedProfile.diet} in ${loadedProfile.city}. What are you looking for?` }]);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Sign in failed");
     } finally {

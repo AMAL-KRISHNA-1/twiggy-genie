@@ -25,6 +25,7 @@ The web route keeps MCP protocol details and the backend origin on the server. B
 - Frontend: [https://twiggy-genie-zeta-henna.vercel.app](https://twiggy-genie-zeta-henna.vercel.app)
 - Backend and MCP: [https://twiggy-genie-xv14.onrender.com](https://twiggy-genie-xv14.onrender.com)
 - Render's `MCP_ALLOWED_HOSTS` must include `twiggy-genie-xv14.onrender.com`, or the MCP SDK host protection can reject requests. Render free-tier cold starts can delay the first request.
+- All Next.js backend proxies share one server-only base URL: `BACKEND_URL` if configured, the Render URL in Vercel, and loopback locally. Login, session, chat, and order polling therefore use the same backend.
 - Incognito end-to-end verification placed Order #33 after the confirmation preview and polled its state to `ACCEPTED`; the session recorded 21 MCP calls.
 
 ## Data model
