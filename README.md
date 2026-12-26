@@ -32,6 +32,13 @@ Twiggy Genie is a profile-aware food ordering assistant. The Next.js app streams
    ```
    The web server uses `BACKEND_URL=http://127.0.0.1:8000` by default. Open `http://localhost:3000`.
 
+## Live deployment and verification
+
+- Frontend: [twiggy-genie-zeta-henna.vercel.app](https://twiggy-genie-zeta-henna.vercel.app)
+- Backend and MCP: [twiggy-genie-xv14.onrender.com](https://twiggy-genie-xv14.onrender.com)
+- Set the Render service's `MCP_ALLOWED_HOSTS` to include `twiggy-genie-xv14.onrender.com`; otherwise MCP requests can be rejected by the SDK host check. Render's free tier may cold start, so the first API/MCP request can take noticeably longer.
+- Incognito end-to-end verification: Order **#33** was placed after preview confirmation and polled to **ACCEPTED**; the run showed **21 MCP calls**.
+
 ## Sign in and use
 
 - **Quick eval session:** choose diet, city, budget, and comma-separated allergens on the landing screen. This calls `POST /api/eval/token` and is the simplest local test login.
@@ -75,5 +82,6 @@ Sample full run (2026-12-25): 39/40 task checks passed (97.5%), 0 tool/guardrail
 ### AI usage log
 
 - Current web assistant routing and evaluation planner are deterministic code. No prompt is sent to a hosted model and no provider API key is required.
+- The deterministic router keeps deployment reproducible without provider credentials, but it supports a defined set of search/menu/cart/order phrases; users can clarify unsupported or ambiguous wording.
 - Restaurant/menu text is marked untrusted by the backend; UI and router treat it as data.
 - The browser receives only the session token it needs. MCP calls are proxied through the Next.js server route to the configured backend.

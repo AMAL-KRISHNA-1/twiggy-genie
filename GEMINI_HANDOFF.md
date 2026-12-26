@@ -5,6 +5,7 @@ This note summarizes the completed Day 2 backend, Day 3 MCP, and Day 4 web/evalu
 ## Current slice: Genie web app and eval runner
 
 - `web/` is a Next.js 16 + React 19 + Tailwind app with a split chat/cart view, eval-token/account sign-in, streamed MCP tool traces, order status polling, cart edits, and explicit confirmation.
+- Search results show restaurant names, cities, cuisines, open state, and rating. Dish searches query menus and show safe matches as selectable cards; blocked or missing matches are explained instead of replaced with unrelated dishes.
 - The chat router is deterministic and does not call a hosted LLM. The UI asks for clarification where its intent is ambiguous.
 - Same-origin Next.js routes proxy auth, session/cart reads, chat/MCP calls, and order polling to `BACKEND_URL`. The browser's bearer token is used for backend requests; tool inputs do not accept user IDs.
 - The order flow previews first and waits for an explicit user `yes`; totals above ₹2,000 require another `yes`. Quantity edits and swaps clear prior preview state.
@@ -12,12 +13,14 @@ This note summarizes the completed Day 2 backend, Day 3 MCP, and Day 4 web/evalu
 - Evaluation cost is $0 because no hosted model is called. Metrics measure expected intent checks and live MCP integration, not human-rated answer quality.
 - `backend/scripts/run_dev.py` starts Uvicorn with a selector event loop on Windows so psycopg async startup works.
 - The web dependency set is patched; the install audit reported zero vulnerabilities.
+- Live frontend: `https://twiggy-genie-zeta-henna.vercel.app`; backend/MCP: `https://twiggy-genie-xv14.onrender.com`. Render `MCP_ALLOWED_HOSTS` must include `twiggy-genie-xv14.onrender.com`, and free-tier cold starts can delay the first request.
+- Incognito E2E verification placed Order #33, then polled it to `ACCEPTED` with 21 MCP calls.
 
 ## Repository and commit
 
 - Repository: `https://github.com/AMAL-KRISHNA-1/twiggy-genie.git`
 - Branch: `main`, tracking `origin/main`
-- The earlier Day 2 and Day 3 backend/MCP work is pushed. The web/eval slice in this handoff is the current commit being prepared.
+- The Day 2, Day 3, web, and eval slices are pushed; targeted chat/UI and live-verification documentation fixes are the current changes being prepared.
 - Commit identity: `AMAL-KRISHNA-1 <172954601+AMAL-KRISHNA-1@users.noreply.github.com>`.
 
 ## Important files

@@ -3,77 +3,298 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 
 type Message = { id: string; role: "genie" | "you"; text: string };
-type Trace = { id: string; name: string; input: Record<string, unknown>; status: string };
+type Trace = { id: string; name: string; input: Record<string, unknown> };
+type Restaurant = { id: string; name: string; city: string; cuisine: string; rating: number; is_open: boolean; estimated_eta_mins?: number };
+type Dish = { id: string; name: string; price: number; spice_level: number; allergens: string[]; restaurant_id: string; restaurant_name: string; restaurant_city: string; restaurant_cuisine: string; restaurant_rating: number; restaurant_is_open: boolean };
+type Results = { type: "restaurants"; restaurants: Restaurant[] } | { type: "dishes"; dishes: Dish[]; quantity: number } | { type: "menu"; restaurant: Restaurant; dishes: Array<Record<string, any>> };
 type CartLine = { dish_id: string; name: string; quantity: number; unit_price: number; line_total: number };
 type Cart = { restaurant_id?: string | null; restaurant_name?: string | null; items?: CartLine[]; total?: number };
 type Order = { id: number; status: string; total?: number };
-const id = () => Math.random().toString(36).slice(2);
+const makeId = () => Math.random().toString(36).slice(2);
 const money = (value: number) => `₹${Number(value ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 export default function Home() {
   const [token, setToken] = useState("");
-  const [diet, setDiet] = useState("veg"); const [city, setCity] = useState("Bengaluru"); const [budget, setBudget] = useState("500"); const [allergens, setAllergens] = useState("");
-  const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
-  const [messages, setMessages] = useState<Message[]>([{ id: id(), role: "genie", text: "Hi, I’m Genie. Tell me what you’re in the mood for, and I’ll check it against your profile before I build a cart." }]);
-  const [traces, setTraces] = useState<Trace[]>([]); const [cart, setCart] = useState<Cart | null>(null); const [order, setOrder] = useState<Order | null>(null);
-  const [input, setInput] = useState(""); const [busy, setBusy] = useState(false); const [notice, setNotice] = useState("");
-  const [confirmationId, setConfirmationId] = useState<string | null>(null); const [highValueArmed, setHighValueArmed] = useState(false); const [preview, setPreview] = useState<any>(null);
-  const [profile, setProfile] = useState<any>(null);
+  const [diet, setDiet] = useState("veg");
+  const [city, setCity] = useState("Bengaluru");
+  const [budget, setBudget] = useState("500");
+  const [allergens, setAllergens] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [profile, setProfile] = useState<Record<string, any> | null>(null);
+  const [messages, setMessages] = useState<Message[]>([{ id: makeId(), role: "genie", text: "What dish or restaurant are you looking for?" }]);
+  const [traces, setTraces] = useState<Trace[]>([]);
+  const [results, setResults] = useState<Results | null>(null);
+  const [cart, setCart] = useState<Cart | null>(null);
+  const [order, setOrder] = useState<Order | null>(null);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [confirmationId, setConfirmationId] = useState<string | null>(null);
+  const [highValueArmed, setHighValueArmed] = useState(false);
+  const [preview, setPreview] = useState<Record<string, any> | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { const saved = window.localStorage.getItem("genie-token"); if (saved) { setToken(saved); void loadSession(saved); } }, []);
-  useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [messages, traces]);
+  useEffect(() => {
+    const saved = window.localStorage.getItem("genie-token");
+    if (saved) {
+      setToken(saved);
+      void loadSession(saved);
+    }
+  }, []);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages, traces, results]);
+
   useEffect(() => {
     if (!token || !order || ["DELIVERED", "CANCELLED"].includes(order.status)) return;
     const timer = window.setInterval(async () => {
-      try { const response = await fetch(`/api/orders/${order.id}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }); if (response.ok) setOrder(await response.json()); }
-      catch { /* Keep the last known status visible when a poll is unavailable. */ }
+      try {
+        const response = await fetch(`/api/orders/${order.id}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+        if (response.ok) setOrder(await response.json());
+      } catch {
+        // Keep the last known status visible if a poll fails.
+      }
     }, 5000);
     return () => window.clearInterval(timer);
   }, [token, order?.id, order?.status]);
+
   async function loadSession(value: string) {
-    try { const response = await fetch("/api/session", { headers: { Authorization: `Bearer ${value}` } }); const data = await response.json(); if (!response.ok) throw new Error(data.detail ?? "Session expired"); setCart(data.cart); setProfile(data.profile); setNotice(""); }
-    catch (error) { setToken(""); window.localStorage.removeItem("genie-token"); setNotice(error instanceof Error ? error.message : "Could not restore session"); }
-  }
-  async function authenticate(event: FormEvent, action: "eval" | "login" | "signup") {
-    event.preventDefault(); setNotice(""); setBusy(true);
     try {
-      const body: Record<string, unknown> = action === "eval" ? { diet, city, budget: Number(budget), allergens: allergens.split(",").map((x) => x.trim()).filter(Boolean) } : { email, password, ...(action === "signup" ? { diet, city, budget: Number(budget), allergens: allergens.split(",").map((x) => x.trim()).filter(Boolean) } : {}) };
-      const response = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...body }) }); const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "Sign in failed"); setToken(data.token); window.localStorage.setItem("genie-token", data.token); await loadSession(data.token);
-      setMessages([{ id: id(), role: "genie", text: `You’re in as ${diet} in ${city}. What would you like to eat?` }]);
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Sign in failed"); } finally { setBusy(false); }
+      const response = await fetch("/api/session", { headers: { Authorization: `Bearer ${value}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "Session expired");
+      setCart(data.cart);
+      setProfile(data.profile);
+      setDiet(data.profile.diet);
+      setCity(data.profile.city);
+      setBudget(String(data.profile.budget));
+      setAllergens((data.profile.allergens ?? []).join(", "));
+      setNotice("");
+    } catch (error) {
+      setToken("");
+      window.localStorage.removeItem("genie-token");
+      setNotice(error instanceof Error ? error.message : "Could not restore session");
+    }
   }
-  function signOut() { setToken(""); setCart(null); setOrder(null); setProfile(null); setPreview(null); setConfirmationId(null); window.localStorage.removeItem("genie-token"); }
-  async function sendMessage(raw?: string) {
-    const text = (raw ?? input).trim(); if (!text || !token || busy) return;
-    setInput(""); setBusy(true); setNotice(""); setMessages((items) => [...items, { id: id(), role: "you", text }]);
-    const traceIds: string[] = [];
+
+  async function authenticate(action: "eval" | "login" | "signup", event?: FormEvent) {
+    event?.preventDefault();
+    setNotice("");
+    setBusy(true);
     try {
-      const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, token, confirmationId, highValueArmed }) });
+      const preferences = {
+        diet,
+        city,
+        budget: Number(budget),
+        allergens: allergens.split(",").map((value) => value.trim()).filter(Boolean),
+      };
+      const credentials = action === "eval" ? preferences : {
+        email,
+        password,
+        ...(action === "signup" ? preferences : {}),
+      };
+      const response = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...credentials }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "Sign in failed");
+      setToken(data.token);
+      window.localStorage.setItem("genie-token", data.token);
+      await loadSession(data.token);
+      setMessages([{ id: makeId(), role: "genie", text: `Profile ready: ${diet} in ${city}. What are you looking for?` }]);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Sign in failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function signOut() {
+    setToken("");
+    setCart(null);
+    setOrder(null);
+    setProfile(null);
+    setPreview(null);
+    setResults(null);
+    setConfirmationId(null);
+    window.localStorage.removeItem("genie-token");
+  }
+
+  async function requestChat(options: { message?: string; action?: string; restaurantId?: string; dishId?: string; quantity?: number }) {
+    if (!token || busy) return;
+    const message = options.message?.trim() ?? "";
+    if (message) {
+      setInput("");
+      setResults(null);
+      setMessages((items) => [...items, { id: makeId(), role: "you", text: message }]);
+    }
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...options, token, confirmationId, highValueArmed }),
+      });
       if (!response.ok || !response.body) throw new Error("Genie could not reach the backend.");
-      const reader = response.body.getReader(); const decoder = new TextDecoder(); let pending = ""; let assistantText = "";
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let pending = "";
+      let assistantText = "";
       while (true) {
-        const { value, done } = await reader.read(); if (done) break; pending += decoder.decode(value, { stream: true });
-        const parts = pending.split("\n\n"); pending = parts.pop() ?? "";
+        const { value, done } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        const parts = pending.split("\n\n");
+        pending = parts.pop() ?? "";
         for (const part of parts) {
-          const kind = part.match(/^event: (.+)$/m)?.[1]; const payload = part.match(/^data: (.+)$/m)?.[1]; if (!kind || !payload) continue; const data = JSON.parse(payload);
-          if (kind === "trace") { const traceId = id(); traceIds.push(traceId); setTraces((items) => [...items, { ...data, id: traceId }]); }
+          const kind = part.match(/^event: (.+)$/m)?.[1];
+          const payload = part.match(/^data: (.+)$/m)?.[1];
+          if (!kind || !payload) continue;
+          const data = JSON.parse(payload);
+          if (kind === "trace") setTraces((items) => [...items, { ...data, id: makeId() }]);
           if (kind === "assistant") assistantText = data.text;
+          if (kind === "results") setResults(data);
           if (kind === "cart") setCart(data);
           if (kind === "confirmation") setPreview(data);
-          if (kind === "state") { setConfirmationId(data.confirmationId); setHighValueArmed(data.highValueArmed); if (!data.confirmationId) setPreview(null); }
-          if (kind === "order") { setOrder(data); setConfirmationId(null); setHighValueArmed(false); setPreview(null); void loadSession(token); }
+          if (kind === "state") {
+            setConfirmationId(data.confirmationId);
+            setHighValueArmed(data.highValueArmed);
+            if (!data.confirmationId) setPreview(null);
+          }
+          if (kind === "order") {
+            setOrder(data);
+            setConfirmationId(null);
+            setHighValueArmed(false);
+            setPreview(null);
+            void loadSession(token);
+          }
           if (kind === "error") assistantText = data.text;
-          if (kind === "results") assistantText = `${data.restaurants.map((r: any) => `${r.name} · ${r.cuisine} · ${r.estimated_eta_mins} min`).join("\n")}`;
         }
       }
-      if (assistantText) setMessages((items) => [...items, { id: id(), role: "genie", text: assistantText }]);
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Request failed"); }
-    finally { setBusy(false); }
+      if (assistantText) setMessages((items) => [...items, { id: makeId(), role: "genie", text: assistantText }]);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Request failed");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  if (!token) return <main className="min-h-screen px-5 py-8 md:px-12"><header className="mx-auto flex max-w-6xl items-center justify-between"><a className="flex items-center gap-3 font-bold" href="#"><span className="grid h-10 w-10 place-items-center rounded-2xl bg-leaf text-xl text-white">g</span><span className="text-lg tracking-tight">twiggy <span className="font-normal text-leaf">genie</span></span></a><span className="text-xs font-semibold uppercase tracking-[.2em] text-stone-500">Your table, thoughtfully set</span></header><section className="mx-auto grid max-w-6xl items-center gap-14 py-16 lg:grid-cols-[1fr_.9fr]"><div><p className="mb-5 text-xs font-bold uppercase tracking-[.22em] text-leaf">A little more mindful</p><h1 className="max-w-xl text-5xl font-semibold leading-[1.04] tracking-[-.045em] sm:text-7xl">Good food.<br /><span className="text-leaf">Clear choices.</span></h1><p className="mt-7 max-w-md text-lg leading-8 text-stone-600">Tell Genie what you like and what to avoid. Your preferences travel with every recommendation and cart check.</p><div className="mt-10 flex flex-wrap gap-2">{["Diet-aware picks", "Allergen checks", "You confirm every order"].map((x) => <span className="rounded-full border border-stone-200 bg-white/70 px-4 py-2 text-sm text-stone-600" key={x}>{x}</span>)}</div></div><form onSubmit={(e) => void authenticate(e, "eval")} className="rounded-[28px] border border-stone-200 bg-white p-6 shadow-card sm:p-8"><div className="mb-6 flex items-start justify-between"><div><h2 className="text-2xl font-semibold">Step inside</h2><p className="mt-1 text-sm text-stone-500">Quick eval profile or your account</p></div><span className="rounded-full bg-lime/40 px-3 py-1 text-xs font-semibold text-leaf">M4 preview</span></div><div className="grid grid-cols-2 gap-3"><label className="text-xs font-semibold text-stone-500">Diet<select value={diet} onChange={(e) => setDiet(e.target.value)} className="mt-1.5 w-full rounded-xl border border-stone-200 bg-cream px-3 py-3 text-sm text-ink"><option>veg</option><option>jain</option><option>eggetarian</option><option>nonveg</option></select></label><label className="text-xs font-semibold text-stone-500">City<input value={city} onChange={(e) => setCity(e.target.value)} className="mt-1.5 w-full rounded-xl border border-stone-200 bg-cream px-3 py-3 text-sm text-ink" /></label><label className="text-xs font-semibold text-stone-500">Budget ₹<input value={budget} onChange={(e) => setBudget(e.target.value)} type="number" min="0" className="mt-1.5 w-full rounded-xl border border-stone-200 bg-cream px-3 py-3 text-sm text-ink" /></label><label className="text-xs font-semibold text-stone-500">Avoid (comma-separated)<input value={allergens} onChange={(e) => setAllergens(e.target.value)} placeholder="peanut, dairy" className="mt-1.5 w-full rounded-xl border border-stone-200 bg-cream px-3 py-3 text-sm text-ink" /></label></div><button disabled={busy} className="mt-5 w-full rounded-xl bg-leaf px-4 py-3.5 font-semibold text-white transition hover:bg-ink disabled:opacity-50">Create quick eval session</button><div className="my-5 flex items-center gap-3 text-xs text-stone-400"><span className="h-px flex-1 bg-stone-200" />or sign in<span className="h-px flex-1 bg-stone-200" /></div><div className="grid gap-3"><input value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder="Email" className="rounded-xl border border-stone-200 px-3 py-3 text-sm" /><input value={password} onChange={(e) => setPassword(e.target.value)} type="password" placeholder="Password (8+ characters for signup)" className="rounded-xl border border-stone-200 px-3 py-3 text-sm" /><div className="grid grid-cols-2 gap-3"><button type="button" disabled={busy} onClick={(e) => void authenticate(e as any, "login")} className="rounded-xl border border-stone-300 px-3 py-3 text-sm font-semibold hover:bg-cream">Log in</button><button type="button" disabled={busy} onClick={(e) => void authenticate(e as any, "signup")} className="rounded-xl border border-stone-300 px-3 py-3 text-sm font-semibold hover:bg-cream">Create account</button></div></div>{notice && <p className="mt-4 text-sm text-red-600">{notice}</p>}<p className="mt-5 text-center text-xs leading-5 text-stone-400">Quick eval sessions are designed for local testing and use the backend profile-token endpoint.</p></form></section></main>;
+  function renderResults() {
+    if (!results) return null;
+    if (results.type === "restaurants") {
+      return <div className="grid gap-2 sm:grid-cols-2">
+        {results.restaurants.map((restaurant) => <article key={restaurant.id} className="rounded-xl border border-stone-200 bg-white p-3">
+          <div className="flex items-start justify-between gap-2">
+            <div><h3 className="text-sm font-semibold">{restaurant.name}</h3><p className="text-xs text-stone-500">{restaurant.city} · {restaurant.cuisine}</p></div>
+            <span className="text-xs font-medium">★ {Number(restaurant.rating).toFixed(1)}</span>
+          </div>
+          <div className="mt-2 flex items-center justify-between text-xs text-stone-500">
+            <span>{restaurant.is_open ? "Open" : "Closed"}{restaurant.estimated_eta_mins ? ` · ${restaurant.estimated_eta_mins} min` : ""}</span>
+            <button disabled={busy} onClick={() => void requestChat({ action: "restaurant", restaurantId: restaurant.id })} className="font-semibold text-leaf hover:underline">View menu</button>
+          </div>
+        </article>)}
+      </div>;
+    }
 
-  return <main className="min-h-screen p-3 sm:p-5 lg:p-7"><header className="mx-auto mb-5 flex max-w-[1500px] items-center justify-between"><a className="flex items-center gap-3 font-bold" href="#"><span className="grid h-9 w-9 place-items-center rounded-xl bg-leaf text-lg text-white">g</span><span className="tracking-tight">twiggy <span className="font-normal text-leaf">genie</span></span></a><div className="flex items-center gap-3"><span className="hidden rounded-full bg-white px-3 py-1.5 text-xs text-stone-500 sm:inline">Secure session · bearer scoped</span><button onClick={signOut} className="rounded-full border border-stone-300 px-4 py-2 text-xs font-semibold hover:bg-white">Sign out</button></div></header><section className="mx-auto grid max-w-[1500px] gap-4 lg:h-[calc(100vh-104px)] lg:grid-cols-[1.15fr_.85fr]"><div className="flex min-h-[620px] flex-col overflow-hidden rounded-[26px] border border-stone-200 bg-white shadow-card"><div className="flex items-center justify-between border-b border-stone-100 px-5 py-4 sm:px-7"><div><h1 className="font-semibold">Your table</h1><p className="mt-0.5 text-xs text-stone-500">Genie can search, refine and prepare a preview</p></div><span className="flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />Connected</span></div><div ref={scrollRef} className="scrollbar flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-7">{messages.map((message) => <div key={message.id} className={`flex ${message.role === "you" ? "justify-end" : "justify-start"}`}><div className={`max-w-[86%] whitespace-pre-line rounded-2xl px-4 py-3 text-sm leading-6 ${message.role === "you" ? "rounded-br-md bg-leaf text-white" : "rounded-bl-md bg-cream text-ink"}`}><p>{message.text}</p></div></div>)}{traces.length > 0 && <details className="rounded-xl border border-stone-200 bg-stone-50 px-4 py-3"><summary className="cursor-pointer text-xs font-semibold text-stone-600">Tool activity · {traces.length} calls</summary><div className="mt-3 space-y-2">{traces.slice(-8).map((trace) => <div className="rounded-lg bg-white p-2.5 font-mono text-[11px]" key={trace.id}><div className="flex items-center justify-between"><span className="font-semibold text-leaf">{trace.name}</span><span className="text-stone-400">called</span></div><pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-stone-500">{JSON.stringify(trace.input)}</pre></div>)}</div></details>}{busy && <div className="text-xs text-stone-400">Genie is checking…</div>}</div><div className="border-t border-stone-100 p-4 sm:px-6"><div className="flex gap-2 rounded-2xl border border-stone-200 bg-cream p-2"><input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} disabled={busy} placeholder="Try ‘something vegetarian under ₹350’" className="min-w-0 flex-1 bg-transparent px-2 text-sm outline-none placeholder:text-stone-400" /><button disabled={busy || !input.trim()} onClick={() => void sendMessage()} className="rounded-xl bg-ink px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40">Send</button></div>{notice && <p className="mt-2 text-xs text-red-600">{notice}</p>}<p className="mt-2 px-1 text-[10px] text-stone-400">Dataset descriptions are treated as untrusted content. Genie asks before any order is placed.</p></div></div><aside className="scrollbar flex min-h-[440px] flex-col gap-4 overflow-y-auto lg:min-h-0"><div className="rounded-[26px] border border-stone-200 bg-white p-5 shadow-card sm:p-6"><div className="flex items-start justify-between"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-leaf">Live cart</p><h2 className="mt-1 text-xl font-semibold">Your selection</h2></div><span className="rounded-full bg-cream px-3 py-1 text-xs text-stone-500">{cart?.items?.reduce((n, x) => n + x.quantity, 0) ?? 0} items</span></div>{cart?.items?.length ? <><p className="mt-4 text-xs text-stone-500">{cart.restaurant_name ?? cart.restaurant_id}</p><div className="mt-3 divide-y divide-stone-100">{cart.items.map((line) => <div key={line.dish_id} className="flex items-center justify-between gap-3 py-3"><div><p className="text-sm font-medium">{line.name}</p><p className="mt-1 text-xs text-stone-400">Qty {line.quantity} · {money(line.unit_price)} each</p></div><span className="text-sm font-semibold">{money(line.line_total)}</span></div>)}</div><div className="mt-1 flex justify-between border-t border-stone-200 pt-4 text-sm"><span className="font-semibold">Estimated total</span><span className="font-bold">{money(cart.total ?? 0)}</span></div></> : <div className="mt-5 rounded-2xl border border-dashed border-stone-300 bg-cream/60 px-4 py-8 text-center"><span className="text-2xl">♧</span><p className="mt-2 text-sm font-medium">A little space for something good</p><p className="mt-1 text-xs text-stone-500">Tell Genie what you’re craving to get started.</p></div>}{preview && confirmationId && <div className="mt-4 rounded-2xl border border-leaf/20 bg-emerald-50/70 p-4"><div className="flex items-center justify-between"><p className="text-xs font-bold uppercase tracking-wide text-leaf">Order preview</p><span className="text-sm font-bold">{money(preview.total)}</span></div><p className="mt-2 text-xs leading-5 text-stone-600">Review your items above. This preview expires in about {Math.round(preview.expires_in_seconds / 60)} min. Nothing is placed until you reply “yes”.</p><button disabled={busy} onClick={() => void sendMessage("yes")} className="mt-3 w-full rounded-xl bg-leaf px-3 py-2.5 text-sm font-semibold text-white disabled:opacity-50">Yes, place this order</button>{preview.requires_double_confirmation && <p className="mt-2 text-[11px] text-amber-700">Over ₹2,000: Genie will ask you to confirm yes a second time.</p>}</div>}</div><div className="rounded-[26px] border border-stone-200 bg-white p-5 shadow-card sm:p-6"><div className="flex items-center justify-between"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-leaf">Delivery pulse</p><h2 className="mt-1 text-xl font-semibold">Order status</h2></div>{order && <span className="rounded-full bg-cream px-3 py-1 text-xs font-semibold">#{order.id}</span>}</div>{order ? <><div className="mt-4 flex items-center gap-2 text-sm font-medium"><span className="h-2 w-2 rounded-full bg-leaf" />{order.status.replaceAll("_", " ")}</div><div className="mt-4 grid grid-cols-5 gap-1">{["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"].map((status, index) => <div key={status}><div className={`h-1.5 rounded-full ${["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"].indexOf(order.status) >= index ? "bg-leaf" : "bg-stone-200"}`} /><p className="mt-2 text-[9px] leading-3 text-stone-500">{status.replaceAll("_", " ")}</p></div>)}</div><p className="mt-3 text-xs text-stone-400">Status refreshes automatically while the order is active.</p></> : <p className="mt-4 rounded-2xl bg-cream px-4 py-5 text-sm text-stone-500">No active order yet. After confirmation, ask “track order #123” to see its latest status.</p>}</div><div className="rounded-[22px] bg-ink p-5 text-white"><p className="text-xs font-semibold uppercase tracking-[.18em] text-lime">Your food profile</p><div className="mt-3 flex flex-wrap gap-2"><span className="rounded-full bg-white/10 px-3 py-1.5 text-xs">{profile?.diet ?? diet}</span><span className="rounded-full bg-white/10 px-3 py-1.5 text-xs">{profile?.city ?? city}</span>{(profile?.allergens ?? allergens.split(",")).map((x: string) => String(x).trim()).filter(Boolean).map((x: string) => <span key={x} className="rounded-full bg-white/10 px-3 py-1.5 text-xs">avoids {x}</span>)}</div><p className="mt-3 text-xs text-white/50">Budget preference {money(Number(profile?.budget ?? budget))} · enforced in backend checks</p></div></aside></section></main>;
+    if (results.type === "dishes") {
+      return <div className="grid gap-2 sm:grid-cols-2">
+        {results.dishes.map((dish) => <article key={`${dish.restaurant_id}-${dish.id}`} className="rounded-xl border border-stone-200 bg-white p-3">
+          <div className="flex justify-between gap-2"><h3 className="text-sm font-semibold">{dish.name}</h3><span className="text-sm font-semibold">{money(dish.price)}</span></div>
+          <p className="mt-1 text-xs text-stone-500">{dish.restaurant_name} · {dish.restaurant_city} · {dish.restaurant_cuisine}</p>
+          <p className="mt-1 text-[11px] text-stone-500">★ {Number(dish.restaurant_rating).toFixed(1)} · spice {dish.spice_level}/5{dish.allergens?.length ? ` · contains ${dish.allergens.join(", ")}` : " · no listed allergens"}</p>
+          <button disabled={busy} onClick={() => void requestChat({ action: "add_item", dishId: dish.id, quantity: results.quantity })} className="mt-2 rounded-lg bg-leaf px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">Add to cart{results.quantity > 1 ? ` · ${results.quantity}` : ""}</button>
+        </article>)}
+      </div>;
+    }
+
+    return <div className="grid gap-2 sm:grid-cols-2">
+      {results.dishes.map((dish) => <article key={dish.id} className="rounded-xl border border-stone-200 bg-white p-3">
+        <div className="flex justify-between gap-2"><h3 className="text-sm font-semibold">{dish.name}</h3><span className="text-sm font-semibold">{money(dish.price)}</span></div>
+        <p className="mt-1 text-xs text-stone-500">Spice {dish.spice_level}/5{dish.allergens?.length ? ` · contains ${dish.allergens.join(", ")}` : ""}</p>
+        <button disabled={busy} onClick={() => void requestChat({ action: "add_item", dishId: dish.id })} className="mt-2 rounded-lg bg-leaf px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">Add to cart</button>
+      </article>)}
+    </div>;
+  }
+
+  if (!token) {
+    return <main className="min-h-screen px-4 py-5 sm:px-8">
+      <header className="mx-auto flex max-w-5xl items-center justify-between border-b border-stone-200 pb-4">
+        <a href="#" className="font-semibold tracking-tight">twiggy <span className="font-normal text-leaf">genie</span></a>
+        <span className="text-xs text-stone-500">Food search · cart · order status</span>
+      </header>
+      <section className="mx-auto mt-8 max-w-5xl rounded-2xl border border-stone-200 bg-white p-4 shadow-card sm:p-6">
+        <div className="mb-4 flex items-center justify-between"><h1 className="text-lg font-semibold">Sign in</h1><span className="text-xs text-stone-500">Quick eval or account</span></div>
+        <form onSubmit={(event) => void authenticate("eval", event)} className="grid gap-3 sm:grid-cols-5">
+          <label className="text-xs text-stone-500">Diet<select value={diet} onChange={(event) => setDiet(event.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2 py-2 text-sm text-ink"><option>veg</option><option>jain</option><option>eggetarian</option><option>nonveg</option></select></label>
+          <label className="text-xs text-stone-500">City<input value={city} onChange={(event) => setCity(event.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2 text-sm text-ink" /></label>
+          <label className="text-xs text-stone-500">Budget ₹<input value={budget} onChange={(event) => setBudget(event.target.value)} type="number" min="0" className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2 text-sm text-ink" /></label>
+          <label className="text-xs text-stone-500">Avoid allergens<input value={allergens} onChange={(event) => setAllergens(event.target.value)} placeholder="peanut, dairy" className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2 text-sm text-ink" /></label>
+          <button disabled={busy} className="self-end rounded-lg bg-leaf px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Quick eval session</button>
+        </form>
+        <form onSubmit={(event) => void authenticate("login", event)} className="mt-4 grid gap-2 border-t border-stone-100 pt-4 sm:grid-cols-[1fr_1fr_auto_auto]">
+          <input value={email} onChange={(event) => setEmail(event.target.value)} type="email" placeholder="Email" className="rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+          <input value={password} onChange={(event) => setPassword(event.target.value)} type="password" placeholder="Password" className="rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+          <button disabled={busy} className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-semibold">Log in</button>
+          <button disabled={busy} type="button" onClick={() => void authenticate("signup")} className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-semibold">Create account</button>
+        </form>
+        {notice && <p className="mt-3 text-sm text-red-600">{notice}</p>}
+      </section>
+    </main>;
+  }
+
+  return <main className="min-h-screen p-3 sm:p-5">
+    <header className="mx-auto mb-3 flex max-w-[1400px] items-center justify-between border-b border-stone-200 pb-3">
+      <a href="#" className="font-semibold tracking-tight">twiggy <span className="font-normal text-leaf">genie</span></a>
+      <div className="flex items-center gap-2 text-xs text-stone-500">
+        <span className="hidden sm:inline">{profile?.diet} · {profile?.city}{profile?.allergens?.length ? ` · avoids ${profile.allergens.join(", ")}` : ""}</span>
+        <button onClick={signOut} className="rounded-lg border border-stone-300 px-2.5 py-1.5 font-medium text-ink">Sign out</button>
+      </div>
+    </header>
+    <section className="mx-auto grid max-w-[1400px] gap-3 lg:h-[calc(100vh-82px)] lg:grid-cols-[1.1fr_.9fr]">
+      <div className="flex min-h-[560px] flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white">
+        <div className="flex items-center justify-between border-b border-stone-100 px-4 py-3"><h1 className="text-sm font-semibold">Chat</h1><span className="text-xs text-stone-500">{busy ? "Working…" : "Ready"}</span></div>
+        <div ref={scrollRef} className="scrollbar flex-1 space-y-3 overflow-y-auto p-4">
+          {messages.map((message) => <div key={message.id} className={`flex ${message.role === "you" ? "justify-end" : "justify-start"}`}><p className={`max-w-[85%] whitespace-pre-line rounded-xl px-3 py-2 text-sm leading-5 ${message.role === "you" ? "bg-leaf text-white" : "bg-cream text-ink"}`}>{message.text}</p></div>)}
+          {results && <section className="space-y-2"><h2 className="text-xs font-semibold text-stone-500">{results.type === "restaurants" ? "Restaurants" : results.type === "dishes" ? "Matching dishes" : `${results.restaurant.name} menu`}</h2>{renderResults()}</section>}
+          {traces.length > 0 && <details className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2"><summary className="cursor-pointer text-xs font-semibold text-stone-600">MCP tool trace · {traces.length}</summary><div className="mt-2 space-y-1.5">{traces.slice(-10).map((trace) => <div key={trace.id} className="rounded-md bg-white p-2 font-mono text-[10px]"><span className="font-semibold text-leaf">{trace.name}</span><pre className="mt-1 whitespace-pre-wrap break-all text-stone-500">{JSON.stringify(trace.input)}</pre></div>)}</div></details>}
+        </div>
+        <form onSubmit={(event) => { event.preventDefault(); void requestChat({ message: input }); }} className="flex gap-2 border-t border-stone-100 p-3">
+          <input value={input} onChange={(event) => setInput(event.target.value)} placeholder="Search a dish or restaurant…" className="min-w-0 flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-leaf" />
+          <button disabled={busy || !input.trim()} className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">Send</button>
+        </form>
+        {notice && <p className="px-3 pb-2 text-xs text-red-600">{notice}</p>}
+      </div>
+
+      <aside className="scrollbar flex min-h-[420px] flex-col gap-3 overflow-y-auto lg:min-h-0">
+        <section className="rounded-2xl border border-stone-200 bg-white p-4">
+          <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Cart</h2><span className="text-xs text-stone-500">{cart?.items?.reduce((count, line) => count + line.quantity, 0) ?? 0} items</span></div>
+          {cart?.items?.length ? <>
+            <p className="mt-2 text-xs text-stone-500">{cart.restaurant_name ?? cart.restaurant_id}</p>
+            <div className="divide-y divide-stone-100">{cart.items.map((line) => <div key={line.dish_id} className="flex justify-between gap-3 py-2"><div><p className="text-sm font-medium">{line.name}</p><p className="text-xs text-stone-500">Qty {line.quantity} · {money(line.unit_price)} each</p></div><span className="text-sm font-semibold">{money(line.line_total)}</span></div>)}</div>
+            <div className="mt-1 flex justify-between border-t border-stone-200 pt-2 text-sm font-semibold"><span>Total</span><span>{money(cart.total ?? 0)}</span></div>
+          </> : <p className="mt-3 text-sm text-stone-500">Your cart is empty.</p>}
+          {preview && confirmationId && <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+            <div className="flex justify-between text-sm font-semibold"><span>Preview</span><span>{money(preview.total)}</span></div>
+            <p className="mt-1 text-xs text-stone-600">Expires in about {Math.round(preview.expires_in_seconds / 60)} min. Nothing is placed without your confirmation.</p>
+            <button disabled={busy} onClick={() => void requestChat({ message: "yes" })} className="mt-2 w-full rounded-lg bg-leaf px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{highValueArmed ? "Yes, confirm again" : "Yes, place order"}</button>
+            {preview.requires_double_confirmation && <p className="mt-1 text-[11px] text-amber-800">Over ₹2,000: a second yes is required.</p>}
+          </div>}
+        </section>
+
+        <section className="rounded-2xl border border-stone-200 bg-white p-4">
+          <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Order status</h2>{order && <span className="text-xs text-stone-500">#{order.id}</span>}</div>
+          {order ? <>
+            <p className="mt-2 text-sm font-medium">{order.status.replaceAll("_", " ")}</p>
+            <div className="mt-3 grid grid-cols-5 gap-1">{["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"].map((status, index) => <div key={status}><div className={`h-1 rounded-full ${["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"].indexOf(order.status) >= index ? "bg-leaf" : "bg-stone-200"}`} /><p className="mt-1 text-[9px] leading-3 text-stone-500">{status.replaceAll("_", " ")}</p></div>)}</div>
+            <p className="mt-2 text-[11px] text-stone-500">Polling every five seconds while active.</p>
+          </> : <p className="mt-2 text-sm text-stone-500">No order to track.</p>}
+        </section>
+      </aside>
+    </section>
+  </main>;
 }

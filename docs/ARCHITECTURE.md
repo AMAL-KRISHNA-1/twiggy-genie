@@ -20,6 +20,13 @@ flowchart LR
 
 The web route keeps MCP protocol details and the backend origin on the server. Bearer tokens are passed only to the configured backend. Chat responses stream as events: tool trace, assistant message, cart, confirmation, and order status.
 
+## Live deployment and verification
+
+- Frontend: [https://twiggy-genie-zeta-henna.vercel.app](https://twiggy-genie-zeta-henna.vercel.app)
+- Backend and MCP: [https://twiggy-genie-xv14.onrender.com](https://twiggy-genie-xv14.onrender.com)
+- Render's `MCP_ALLOWED_HOSTS` must include `twiggy-genie-xv14.onrender.com`, or the MCP SDK host protection can reject requests. Render free-tier cold starts can delay the first request.
+- Incognito end-to-end verification placed Order #33 after the confirmation preview and polled its state to `ACCEPTED`; the session recorded 21 MCP calls.
+
 ## Data model
 
 Restaurants own dishes. A cart belongs to one user and one restaurant; cart items reference that restaurant's dishes. Orders belong to users and snapshot dish name and price in `order_items`. Confirmation tokens bind a user, cart, total, expiry, and high-value flag. API bearer tokens are opaque random values; only SHA-256 hashes are stored. The dataset retains restaurant IDs `R001` through `R120` and dish IDs `D0001` through `D3000`.
@@ -35,14 +42,16 @@ Restaurants own dishes. A cart belongs to one user and one restaurant; cart item
 ## Trade-offs
 
 - Deterministic routing keeps this slice runnable without model credentials and makes the confirmation path testable. It handles common food/order phrasing but is not a general language model; the UI asks for a narrower request where its intent is ambiguous.
+- Dish search scans restaurant menus for the requested terms, displays only diet/allergen-safe matches, and reports a blocked request or a no-match result. It does not silently replace a missing requested dish with an unrelated menu item.
 - The Next.js server route proxies MCP rather than letting browser code contact a second origin. This avoids browser CORS setup and keeps `BACKEND_URL` out of client bundles; the user's bearer token remains a browser session credential.
 - MCP is stateless JSON response mode, so each request carries its token and is independently authenticated. Backend pool size is bounded to five connections for small PostgreSQL tiers.
 - The order simulator advances active orders on a configurable interval; status timing is illustrative, not a restaurant integration.
 - The eval runner reports zero model cost because there is no model call. Its task score is computed from the intent's declared expected checks and live tool results, so it measures integration and safety behavior, not human-rated answer quality.
+- AI usage log: no hosted model or provider API is configured or called. The deterministic router trades broad language coverage for a reproducible, credential-free flow; users can clarify requests in chat or select a restaurant/dish result directly.
 
 ## MCP host allowlist
 
-The official MCP SDK DNS-rebinding protection uses `MCP_ALLOWED_HOSTS` in the backend environment. The local example is `localhost,localhost:*,127.0.0.1,127.0.0.1:*`. For deployment, replace/add the exact service hostname (and port pattern if the host requires it). Keep the browser-facing Next.js host out of this list unless it directly connects to MCP; the current proxy connects server-to-server to `BACKEND_URL`.
+The official MCP SDK DNS-rebinding protection uses `MCP_ALLOWED_HOSTS` in the backend environment. The local example is `localhost,localhost:*,127.0.0.1,127.0.0.1:*`. The Render deployment must also include `twiggy-genie-xv14.onrender.com`. For other deployments, add the exact backend service hostname (and port pattern if required). Keep the browser-facing Next.js host out of this list unless it directly connects to MCP; the current proxy connects server-to-server to `BACKEND_URL`.
 
 ## Dataset contract
 
