@@ -77,12 +77,14 @@ Sample full run (2026-12-25): 39/40 task checks passed (97.5%), 0 tool/guardrail
 
 - **M1/M2:** backend auth, profile, restaurant/menu, cart/order APIs and per-user scoping implemented.
 - **M3/M5:** authenticated MCP server and backend guardrails implemented.
-- **M4/G1:** Next.js chat, streamed tool trace, cart and confirmation/status panels implemented. Current chat routing is deterministic; no hosted LLM is configured.
+- **M4/G1:** Next.js chat, streamed tool trace, cart and confirmation/status panels implemented. Search intent can use Gemini when `GEMINI_API_KEY` is configured; deterministic routing remains the fallback.
 - **M6:** 40-intent API/MCP evaluation runner implemented; run it locally to generate the current dataset-specific summary.
 
 ### AI usage log
 
-- Current web assistant routing and evaluation planner are deterministic code. No prompt is sent to a hosted model and no provider API key is required.
-- The deterministic router keeps deployment reproducible without provider credentials, but it supports a defined set of search/menu/cart/order phrases; users can clarify unsupported or ambiguous wording.
+- Search intent can use Gemini `gemini-3.5-flash-lite` when `GEMINI_API_KEY` is set in the web environment. Only the current chat message is sent for intent parsing; session tokens, passwords, profile, and database data are not sent. Set the key in Vercel Project Settings > Environment Variables to enable it in production.
+- Google AI Studio's free-tier data terms may allow submitted content to be used to improve Google products. Review Google's current terms before enabling Gemini for real customer conversations; use an appropriate paid tier for sensitive traffic.
+- Without a Gemini key, the deterministic parser remains available. Gemini classifies search intent and extracts terms/filters; it cannot execute MCP tools or place an order. App code calls the existing per-user MCP tools, while backend guardrails and explicit confirmation remain authoritative.
+- The evaluation planner remains deterministic and reports $0 model cost. Live chat intent parsing uses Gemini only when configured, so its latency and cost depend on the selected model and account tier.
 - Restaurant/menu text is marked untrusted by the backend; UI and router treat it as data.
 - The browser receives only the session token it needs. MCP calls are proxied through the Next.js server route to the configured backend.

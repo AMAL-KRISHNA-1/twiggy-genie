@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { backendBase } from "../../../lib/backend";
+import { understandSearchIntent } from "../../../lib/intent";
 
 export const runtime = "nodejs";
 type Json = Record<string, any>;
@@ -47,7 +48,7 @@ async function profile(token: string) {
 }
 
 const STOP_WORDS = new Set([
-  "add", "all", "and", "any", "are", "available", "best", "bring", "can", "delicious", "dish", "dishes", "five", "for", "four", "get", "give", "good", "highest", "i", "in", "is", "jain", "list", "me", "meal", "meals", "menu", "near", "nearby", "of", "one", "open", "order", "options", "places", "place", "please", "rated", "rating", "recommend", "restaurant", "restaurants", "show", "some", "something", "south", "spicy", "suggest", "the", "there", "three", "to", "top", "two", "under", "vegetarian", "veg", "within", "what", "which", "want", "with", "below", "fresh", "light", "cuisine", "food", "foods", "eggetarian", "nonveg", "chinese", "italian", "mexican", "thai", "indian", "anything",
+  "add", "all", "and", "any", "are", "available", "best", "bring", "can", "delicious", "dish", "dishes", "find", "five", "for", "four", "get", "give", "good", "highest", "i", "in", "is", "jain", "list", "me", "meal", "meals", "menu", "near", "nearby", "of", "one", "open", "order", "options", "places", "place", "please", "rated", "rating", "recommend", "restaurant", "restaurants", "show", "some", "something", "south", "spicy", "suggest", "the", "there", "three", "to", "top", "two", "under", "vegetarian", "veg", "within", "what", "which", "want", "with", "below", "fresh", "light", "cuisine", "food", "foods", "eggetarian", "nonveg", "chinese", "italian", "mexican", "thai", "indian", "anything",
 ]);
 const CUISINES = ["south indian", "north indian", "chinese", "italian", "mexican", "thai"];
 const ALLERGEN_ALIASES: Record<string, string> = { peanuts: "peanut", "tree nuts": "tree_nut", "tree nut": "tree_nut", milk: "dairy" };
@@ -259,11 +260,26 @@ export async function POST(request: NextRequest) {
           return;
         }
 
+        let modelIntent: Awaited<ReturnType<typeof understandSearchIntent>> = null;
+        try {
+          modelIntent = await understandSearchIntent(text);
+        } catch {
+          // Model outages fall back to the deterministic parser below.
+        }
+        if (modelIntent?.kind === "clarify") {
+          event(controller, "assistant", { text: modelIntent.question ?? "What kind of food or restaurants should I look for?" });
+          controller.close();
+          return;
+        }
+
         const limit = text.match(/\b(?:under|below|within|less\s+than|up\s+to|at\s+most)\s*(?:₹|rs\.?|inr)?\s*(\d+)/i);
-        const cuisine = CUISINES.find((word) => lower.includes(word));
+        const maxPrice = modelIntent?.maxPrice ?? (limit ? Number(limit[1]) : null);
+        const searchCity = modelIntent?.city ?? user.city;
+        const cuisine = modelIntent?.cuisine ?? CUISINES.find((word) => lower.includes(word));
         const searchInput: Json = { city: user.city, diet: user.diet, is_open: true };
-        if (limit) searchInput.max_price = Number(limit[1]);
-        if (cuisine && /\b(restaurants?|places?|cuisine)\b/i.test(lower)) searchInput.cuisine = cuisine;
+        searchInput.city = searchCity;
+        if (maxPrice !== null) searchInput.max_price = maxPrice;
+        if (cuisine && (modelIntent?.kind === "restaurants" || /\b(restaurants?|places?|cuisine)\b/i.test(lower))) searchInput.cuisine = cuisine;
         const found = await call("search_restaurants", searchInput);
         const restaurants = found.restaurants ?? [];
         if (!restaurants.length) {
@@ -272,15 +288,15 @@ export async function POST(request: NextRequest) {
           return;
         }
 
-        const terms = queryTerms(text).filter((term) => !CUISINES.some((c) => c.split(" ").includes(term)));
-        const restaurantIntent = /\b(?:find|show|list|what|which)\s+(?:(?:some|are|the|available|open)\s+)*restaurants?\b|\brestaurants?\s+(?:called|named)\b|\bcuisines?\b/i.test(lower);
-        const broadDishIntent = Boolean(limit) || /\b(?:food|foods|dish|dishes|meal|meals|menu|options)\b|\bwhat\s+can\s+i\s+eat\b/i.test(lower);
+        const terms = (modelIntent?.terms ?? queryTerms(text)).filter((term) => !CUISINES.some((c) => c.split(" ").includes(term)));
+        const restaurantIntent = modelIntent?.kind === "restaurants" || /\b(?:find|show|list|what|which)\s+(?:(?:some|are|the|available|open)\s+)*restaurants?\b|\brestaurants?\s+(?:called|named)\b|\bcuisines?\b/i.test(lower);
+        const broadDishIntent = modelIntent?.kind === "dishes" || maxPrice !== null || /\b(?:food|foods|dish|dishes|meal|meals|menu|options)\b|\bwhat\s+can\s+i\s+eat\b/i.test(lower);
         if (restaurantIntent) {
           const matches = terms.length
             ? restaurants.filter((restaurant: Json) => terms.every((term) => `${restaurant.name} ${restaurant.cuisine}`.toLowerCase().includes(term)))
             : restaurants;
           if (!matches.length) {
-            event(controller, "assistant", { text: `No open restaurant name or cuisine matched “${terms.join(" ")}” in ${user.city}.` });
+            event(controller, "assistant", { text: `No open restaurant name or cuisine matched “${terms.join(" ")}” in ${searchCity}.` });
           } else {
             event(controller, "results", { type: "restaurants", restaurants: matches.slice(0, 12) });
             const summary = matches.slice(0, 12).map((restaurant: Json) => `${restaurant.name} — ${restaurant.city}, ${restaurant.cuisine}; ${restaurant.is_open ? "open" : "closed"}; rating ${Number(restaurant.rating).toFixed(1)}`).join("\n");
@@ -311,7 +327,7 @@ export async function POST(request: NextRequest) {
             for (const dish of menu.dishes as Json[]) {
               const dishName = String(dish.name).toLowerCase();
               if (terms.length && !terms.every((term) => dishName.includes(term))) continue;
-              if (limit && Number(dish.price) > Number(limit[1])) {
+              if (maxPrice !== null && Number(dish.price) > maxPrice) {
                 overBudgetCount += 1;
                 continue;
               }
@@ -338,18 +354,18 @@ export async function POST(request: NextRequest) {
           event(controller, "results", { type: "dishes", dishes: safeMatches.slice(0, 24), quantity: requestedQuantity(text) });
           const reasons = Array.from(new Set<string>(blockedMatches.flatMap((match) => match.reasons)));
           const blockedNote = blockedMatches.length ? ` I left out ${blockedMatches.length} matching dish(es) because they conflict with your profile (${reasons.join("; ")}).` : "";
-          const budgetNote = limit ? ` under \u20B9${Number(limit[1]).toLocaleString("en-IN")}` : "";
+          const budgetNote = maxPrice !== null ? ` under \u20B9${maxPrice.toLocaleString("en-IN")}` : "";
           const queryNote = terms.length ? `matching “${terms.join(" ")}"` : "available";
           event(controller, "assistant", { text: `I found ${safeMatches.length} profile-safe ${queryNote} dish(es)${budgetNote} in ${user.city}.${blockedNote} Choose one below to add it to your cart.` });
         } else if (blockedMatches.length) {
           const first = blockedMatches[0];
           event(controller, "assistant", {
-            text: `I found ${first.name}, but your ${first.reasons.join(" and ")} profile blocks it, so I will not add it. I checked ${user.city} and found no matching safe dishes${limit ? ` under \u20B9${Number(limit[1]).toLocaleString("en-IN")}` : ""}. Try another dish or ask me to search another city.`,
+            text: `I found ${first.name}, but your ${first.reasons.join(" and ")} profile blocks it, so I will not add it. I checked ${searchCity} and found no matching safe dishes${maxPrice !== null ? ` under \u20B9${maxPrice.toLocaleString("en-IN")}` : ""}. Try another dish or ask me to search another city.`,
           });
-        } else if (broadDishIntent && limit && overBudgetCount) {
-          event(controller, "assistant", { text: `I checked open menus in ${user.city}, but no dishes under \u20B9${Number(limit[1]).toLocaleString("en-IN")} matched your profile. Try a higher budget or ask for a specific dish.` });
+        } else if (broadDishIntent && maxPrice !== null && overBudgetCount) {
+          event(controller, "assistant", { text: `I checked open menus in ${searchCity}, but no dishes under \u20B9${maxPrice.toLocaleString("en-IN")} matched your profile. Try a higher budget or ask for a specific dish.` });
         } else {
-          event(controller, "assistant", { text: `I checked open menus in ${user.city}, but found no dish matching “${terms.join(" ")}” that fits your profile. I did not substitute an unrelated dish. Want me to search another city?` });
+          event(controller, "assistant", { text: `I checked open menus in ${searchCity}, but found no dish matching “${terms.join(" ")}” that fits your profile. I did not substitute an unrelated dish. Want me to search another city?` });
         }
       } catch (error) {
         event(controller, "error", { text: error instanceof Error ? error.message : "Something went wrong." });

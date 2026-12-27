@@ -38,7 +38,7 @@ Restaurants own dishes. A cart belongs to one user and one restaurant; cart item
 2. HTTP and MCP calls resolve bearer tokens to one user. Tool inputs do not accept caller-supplied user IDs.
 3. Search and mutation logic checks diet hierarchy, normalized allergens, restaurant open state, and server-calculated totals. Dataset descriptions are wrapped as untrusted text.
 4. Chat may add an eligible cart item and requests `preview_order`. The preview is displayed with its total and expiry. Only an explicit `yes` causes `place_order`; over ₹2,000 the UI asks for a second `yes`. The backend validates and consumes the short-lived confirmation atomically.
-5. The deterministic web router supports search, cart view, quantity edits, lower-spice swaps, preview/confirmation, tracking, cancellation, and clarification. It does not call a hosted LLM. The evaluator exercises the real token/MCP path but never places orders.
+5. Search intent can be parsed by Gemini when `GEMINI_API_KEY` is set; otherwise the deterministic parser is used. The model returns a constrained search plan only. The Next.js route executes per-user MCP calls, and backend guardrails remain authoritative. Cart edits and order actions stay in app code; the model cannot place orders. The evaluator exercises the real token/MCP path but never places orders.
 
 ## Trade-offs
 
@@ -48,7 +48,8 @@ Restaurants own dishes. A cart belongs to one user and one restaurant; cart item
 - MCP is stateless JSON response mode, so each request carries its token and is independently authenticated. Backend pool size is bounded to five connections for small PostgreSQL tiers.
 - The order simulator advances active orders on a configurable interval; status timing is illustrative, not a restaurant integration.
 - The eval runner reports zero model cost because there is no model call. Its task score is computed from the intent's declared expected checks and live tool results, so it measures integration and safety behavior, not human-rated answer quality.
-- AI usage log: no hosted model or provider API is configured or called. The deterministic router trades broad language coverage for a reproducible, credential-free flow; users can clarify requests in chat or select a restaurant/dish result directly.
+- AI usage log: optional Gemini intent parsing uses `gemini-3.5-flash-lite` via the Gemini API when `GEMINI_API_KEY` is configured. It receives only the current chat message and returns structured intent/filters; it receives no bearer token or profile and has no order execution authority. Without a key, deterministic intent parsing is used. Evaluation stays deterministic.
+- Google AI Studio free-tier data handling may allow submitted content to improve Google products; review current provider terms before enabling for sensitive traffic.
 
 ## MCP host allowlist
 
