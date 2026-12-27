@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -336,18 +336,28 @@ def create_app(
     async def lifespan(app: FastAPI):
         if not db_url:
             raise RuntimeError("DATABASE_URL is required; set it in backend/.env")
+        startup_timeout = float(os.environ.get("DATABASE_STARTUP_TIMEOUT_SECONDS", "90"))
+        pool_timeout = float(os.environ.get("DATABASE_POOL_TIMEOUT_SECONDS", "30"))
+        if startup_timeout <= 0 or pool_timeout <= 0:
+            raise RuntimeError("Database startup and pool timeouts must be positive")
         pool = AsyncConnectionPool(
             conninfo=db_url,
             min_size=1,
             max_size=5,
-            timeout=10,
+            timeout=pool_timeout,
             kwargs={"row_factory": dict_row},
             open=False,
         )
         await pool.open()
         task: asyncio.Task | None = None
         try:
-            await pool.wait(timeout=10)
+            try:
+                await pool.wait(timeout=startup_timeout)
+            except PoolTimeout as exc:
+                raise RuntimeError(
+                    f"Database pool did not become ready within {startup_timeout:g} seconds; "
+                    "check database availability and connectivity"
+                ) from exc
             app.state.pool = pool
             if mcp_server is None:
                 raise RuntimeError("MCP server was not initialized")

@@ -111,11 +111,26 @@ export default function Home() {
         password,
         ...(action === "signup" ? preferences : {}),
       };
-      const response = await fetch("/api/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, ...credentials }),
-      });
+        let response: Response | undefined;
+        const maxAttempts = action === "login" ? 2 : 1;
+        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+          try {
+            response = await fetch("/api/auth", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action, ...credentials }),
+            });
+          } catch (error) {
+            if (attempt === maxAttempts) throw error;
+            setNotice("The backend is waking up. Retrying sign in…");
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            continue;
+          }
+          if (response.ok || response.status < 500 || attempt === maxAttempts) break;
+          setNotice("The backend is waking up. Retrying sign in…");
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+        if (!response) throw new Error("Sign in failed");
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(responseMessage(data, "Sign in failed"));
       setToken(data.token);
