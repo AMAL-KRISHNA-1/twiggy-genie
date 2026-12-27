@@ -27,6 +27,8 @@ export default function Home() {
   const [allergens, setAllergens] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [quickEvalOpen, setQuickEvalOpen] = useState(false);
   const [profile, setProfile] = useState<Record<string, any> | null>(null);
   const [messages, setMessages] = useState<Message[]>([{ id: makeId(), role: "genie", text: "What dish or restaurant are you looking for?" }]);
   const [traces, setTraces] = useState<Trace[]>([]);
@@ -261,28 +263,54 @@ export default function Home() {
   }
 
   if (!token) {
-    return <main className="min-h-screen px-4 py-5 sm:px-8">
-      <header className="mx-auto flex max-w-5xl items-center justify-between border-b border-stone-200 pb-4">
-        <a href="#" className="font-semibold tracking-tight">twiggy <span className="font-normal text-leaf">genie</span></a>
-        <span className="text-xs text-stone-500">Food search · cart · order status</span>
+    return <main className="min-h-screen overflow-hidden bg-[#f4f2eb] px-4 py-5 sm:px-8">
+      <header className="mx-auto flex max-w-6xl items-center justify-between">
+        <div className="flex items-center gap-3"><div className="grid h-10 w-10 place-items-center rounded-2xl bg-leaf text-sm font-black text-white shadow-sm">tg</div><div><p className="font-semibold tracking-tight">twiggy <span className="font-normal text-leaf">genie</span></p><p className="text-[10px] font-semibold uppercase tracking-[.18em] text-stone-500">Food, thoughtfully found</p></div></div>
+        <span className="hidden rounded-full border border-stone-200 bg-white/70 px-3 py-1.5 text-[11px] font-medium text-stone-600 sm:inline-flex">Personalized food discovery</span>
       </header>
-      <section className="mx-auto mt-8 max-w-5xl rounded-2xl border border-stone-200 bg-white p-4 shadow-card sm:p-6">
-        <div className="mb-4 flex items-center justify-between"><h1 className="text-lg font-semibold">Sign in</h1><span className="text-xs text-stone-500">Quick eval or account</span></div>
-        <form onSubmit={(event) => void authenticate("eval", event)} className="grid gap-3 sm:grid-cols-5">
-          <label className="text-xs text-stone-500">Diet<select value={diet} onChange={(event) => setDiet(event.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2 py-2 text-sm text-ink"><option>veg</option><option>jain</option><option>eggetarian</option><option>nonveg</option></select></label>
-          <label className="text-xs text-stone-500">City<input value={city} onChange={(event) => setCity(event.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2 text-sm text-ink" /></label>
-          <label className="text-xs text-stone-500">Budget ₹<input value={budget} onChange={(event) => setBudget(event.target.value)} type="number" min="0" className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2 text-sm text-ink" /></label>
-          <label className="text-xs text-stone-500">Avoid allergens<input value={allergens} onChange={(event) => setAllergens(event.target.value)} placeholder="peanut, dairy" className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2 text-sm text-ink" /></label>
-          <button disabled={busy} className="self-end rounded-lg bg-leaf px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Quick eval session</button>
-        </form>
-        <form onSubmit={(event) => void authenticate("login", event)} className="mt-4 grid gap-2 border-t border-stone-100 pt-4 sm:grid-cols-[1fr_1fr_auto_auto]">
-          <input value={email} onChange={(event) => setEmail(event.target.value)} type="email" placeholder="Email" className="rounded-lg border border-stone-300 px-3 py-2 text-sm" />
-          <input value={password} onChange={(event) => setPassword(event.target.value)} type="password" placeholder="Password" className="rounded-lg border border-stone-300 px-3 py-2 text-sm" />
-          <button disabled={busy} className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-semibold">Log in</button>
-          <button disabled={busy} type="button" onClick={() => void authenticate("signup")} className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-semibold">Create account</button>
-        </form>
-        {notice && <p className="mt-3 text-sm text-red-600">{notice}</p>}
+
+      <section className="mx-auto mt-8 grid max-w-6xl overflow-hidden rounded-[28px] border border-stone-200 bg-white shadow-[0_24px_80px_rgba(31,48,37,.10)] lg:mt-12 lg:grid-cols-[.92fr_1.08fr]">
+        <div className="relative isolate flex min-h-[360px] flex-col justify-between overflow-hidden bg-[#173f32] p-7 text-white sm:p-10 lg:min-h-[650px]">
+          <div className="absolute -right-20 -top-24 -z-10 h-80 w-80 rounded-full border border-white/10 bg-emerald-300/10" />
+          <div className="absolute -bottom-32 -left-24 -z-10 h-80 w-80 rounded-full border border-white/10 bg-lime-200/10" />
+          <div>
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[.18em] text-emerald-100"><span className="h-1.5 w-1.5 rounded-full bg-lime-300" />Made around your preferences</span>
+            <h1 className="mt-7 max-w-md text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl">A better meal starts with what matters to you.</h1>
+            <p className="mt-4 max-w-sm text-sm leading-6 text-emerald-50/75">Find dishes that fit your diet, avoid the ingredients you name, and keep your order in one simple place.</p>
+            <div className="mt-8 space-y-3">
+              {["Diet-aware dish suggestions", "Allergen checks before adding", "Cart preview before ordering"].map((item, index) => <div key={item} className="flex items-center gap-3 text-sm text-white/90"><span className="grid h-6 w-6 place-items-center rounded-full bg-white/10 text-[10px] font-semibold text-lime-200">0{index + 1}</span>{item}</div>)}
+            </div>
+          </div>
+          <div className="mt-8 flex items-center gap-3 border-t border-white/15 pt-5"><div className="flex -space-x-2"><span className="grid h-8 w-8 place-items-center rounded-full border-2 border-[#173f32] bg-[#e5bd8e] text-xs">🥗</span><span className="grid h-8 w-8 place-items-center rounded-full border-2 border-[#173f32] bg-[#df9674] text-xs">🍜</span><span className="grid h-8 w-8 place-items-center rounded-full border-2 border-[#173f32] bg-[#d7c181] text-xs">🍛</span></div><p className="text-xs text-emerald-50/70">Search menus. Choose what works for you.</p></div>
+        </div>
+
+        <div className="p-6 sm:p-10 lg:p-12">
+          <div className="max-w-md">
+            <p className="text-xs font-bold uppercase tracking-[.18em] text-leaf">Welcome to Twiggy Genie</p>
+            <h2 className="mt-2 text-3xl font-semibold tracking-tight text-ink">{authMode === "login" ? "Sign in" : "Create your account"}</h2>
+            <p className="mt-2 text-sm text-stone-500">{authMode === "login" ? "Pick up where you left off." : "Set up your profile and find food that fits."}</p>
+
+            <div className="mt-7 grid grid-cols-2 rounded-xl bg-stone-100 p-1">
+              <button type="button" onClick={() => { setAuthMode("login"); setNotice(""); }} className={`rounded-lg px-3 py-2.5 text-sm font-semibold transition ${authMode === "login" ? "bg-white text-ink shadow-sm" : "text-stone-500 hover:text-ink"}`}>Log in</button>
+              <button type="button" onClick={() => { setAuthMode("signup"); setNotice(""); }} className={`rounded-lg px-3 py-2.5 text-sm font-semibold transition ${authMode === "signup" ? "bg-white text-ink shadow-sm" : "text-stone-500 hover:text-ink"}`}>Create account</button>
+            </div>
+
+            <form onSubmit={(event) => void authenticate(authMode, event)} className="mt-5 space-y-4">
+              <label className="block text-xs font-semibold text-stone-700">Email address<input value={email} onChange={(event) => setEmail(event.target.value)} type="email" autoComplete="email" required placeholder="you@example.com" className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-3 text-sm outline-none transition placeholder:text-stone-400 focus:border-leaf focus:ring-4 focus:ring-emerald-900/5" /></label>
+              <label className="block text-xs font-semibold text-stone-700">Password<input value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete={authMode === "login" ? "current-password" : "new-password"} required placeholder={authMode === "signup" ? "At least 8 characters" : "Enter your password"} className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-3 text-sm outline-none transition placeholder:text-stone-400 focus:border-leaf focus:ring-4 focus:ring-emerald-900/5" /></label>
+              {authMode === "signup" && <div className="grid gap-3 rounded-2xl bg-[#f7f7f2] p-3 sm:grid-cols-2"><label className="text-[11px] font-semibold text-stone-600">Diet<select value={diet} onChange={(event) => setDiet(event.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink"><option>veg</option><option>jain</option><option>eggetarian</option><option>nonveg</option></select></label><label className="text-[11px] font-semibold text-stone-600">City<input value={city} onChange={(event) => setCity(event.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink" /></label><label className="text-[11px] font-semibold text-stone-600">Budget per order<input value={budget} onChange={(event) => setBudget(event.target.value)} type="number" min="0" className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink" /></label><label className="text-[11px] font-semibold text-stone-600">Allergens to avoid<input value={allergens} onChange={(event) => setAllergens(event.target.value)} placeholder="peanut, dairy" className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink" /></label></div>}
+              <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-xl bg-leaf px-4 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">{busy ? "Connecting…" : authMode === "login" ? "Sign in to your account" : "Create account"}{!busy && <span aria-hidden="true">→</span>}</button>
+            </form>
+
+            {notice && <div role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm leading-5 text-red-800"><p className="font-semibold">Sign-in problem</p><p className="mt-0.5">{notice}</p></div>}
+
+            <div className="mt-6 flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[.14em] text-stone-400"><span className="h-px flex-1 bg-stone-200" />or explore without an account<span className="h-px flex-1 bg-stone-200" /></div>
+            <button type="button" onClick={() => setQuickEvalOpen((open) => !open)} className="mt-4 flex w-full items-center justify-between rounded-xl border border-stone-200 px-4 py-3 text-left transition hover:border-emerald-300 hover:bg-emerald-50/40"><span><span className="block text-sm font-semibold text-ink">Quick eval session</span><span className="mt-0.5 block text-xs text-stone-500">Try the app with a temporary profile.</span></span><span className="text-lg text-leaf">{quickEvalOpen ? "−" : "+"}</span></button>
+            {quickEvalOpen && <form onSubmit={(event) => void authenticate("eval", event)} className="mt-3 grid gap-3 rounded-2xl bg-[#f7f7f2] p-4 sm:grid-cols-2"><label className="text-[11px] font-semibold text-stone-600">Diet<select value={diet} onChange={(event) => setDiet(event.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink"><option>veg</option><option>jain</option><option>eggetarian</option><option>nonveg</option></select></label><label className="text-[11px] font-semibold text-stone-600">City<input value={city} onChange={(event) => setCity(event.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink" /></label><label className="text-[11px] font-semibold text-stone-600">Budget per order<input value={budget} onChange={(event) => setBudget(event.target.value)} type="number" min="0" className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink" /></label><label className="text-[11px] font-semibold text-stone-600">Allergens to avoid<input value={allergens} onChange={(event) => setAllergens(event.target.value)} placeholder="peanut, dairy" className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink" /></label><button disabled={busy} className="rounded-xl bg-ink px-4 py-3 text-sm font-semibold text-white sm:col-span-2">{busy ? "Starting session…" : "Continue with quick eval"}</button></form>}
+          </div>
+        </div>
       </section>
+      <footer className="mx-auto mt-5 flex max-w-6xl flex-col gap-1 text-[10px] text-stone-500 sm:flex-row sm:justify-between"><span>Diet and allergen preferences are checked before dishes enter your cart.</span><span>Orders always require your confirmation.</span></footer>
     </main>;
   }
 

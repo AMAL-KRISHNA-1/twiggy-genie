@@ -13,8 +13,24 @@ export async function POST(request: NextRequest) {
       body: JSON.stringify(body),
       cache: "no-store",
     });
-    return new Response(await response.text(), { status: response.status, headers: { "Content-Type": "application/json" } });
-  } catch {
-    return Response.json({ detail: "Could not reach the Twiggy Genie backend. It may be waking from a cold start; wait a moment and try again." }, { status: 502 });
+    const text = await response.text();
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = null;
+    }
+    if (payload && typeof payload === "object") {
+      return Response.json(payload, { status: response.status });
+    }
+    const detail = response.ok
+      ? "The backend returned an unreadable response. Please try again."
+      : `The backend returned an unreadable error (HTTP ${response.status}). It may still be starting; try again in a moment.`;
+    return Response.json({ detail }, { status: response.status >= 500 ? 502 : response.status });
+  } catch (error) {
+    const detail = error instanceof Error && error.name === "TimeoutError"
+      ? "The backend took too long to respond. It may be starting up; wait a moment and try again."
+      : "Could not connect to the Twiggy Genie backend. It may be starting up; wait a moment and try again.";
+    return Response.json({ detail }, { status: 502 });
   }
 }
