@@ -197,7 +197,7 @@ export default function Home() {
     }
   }
 
-  async function requestChat(options: { message?: string; action?: string; restaurantId?: string; restaurantName?: string; dishId?: string; quantity?: number }) {
+  async function requestChat(options: { message?: string; action?: string; restaurantId?: string; restaurantName?: string; dishId?: string; dishName?: string; quantity?: number }) {
     if (!token || busy) return;
     const message = options.message?.trim() ?? "";
     if (message) {
@@ -291,7 +291,7 @@ export default function Home() {
           {displayDescription(dish.description) && <p className="mt-2 line-clamp-2 text-xs leading-5 text-stone-600">{displayDescription(dish.description)}</p>}
           <p className="mt-2 text-xs text-stone-500">{dish.restaurant_name} · {dish.restaurant_city}</p>
           <div className="mt-3 flex flex-wrap gap-1.5 text-[10px] font-medium"><span className="rounded-full bg-stone-100 px-2 py-1">Spice {dish.spice_level}/5</span><span className="rounded-full bg-stone-100 px-2 py-1">★ {Number(dish.restaurant_rating).toFixed(1)}</span>{dish.allergens?.length ? <span className="rounded-full bg-amber-50 px-2 py-1 text-amber-900">Contains {dish.allergens.join(", ")}</span> : <span className="rounded-full bg-emerald-50 px-2 py-1 text-emerald-800">No listed allergens</span>}</div>
-          <button disabled={busy || !dish.restaurant_is_open} onClick={() => void requestChat({ action: "add_item", dishId: dish.id, restaurantId: dish.restaurant_id, restaurantName: dish.restaurant_name, quantity: results.quantity })} className="mt-3 w-full rounded-xl bg-leaf px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-50">{dish.restaurant_is_open ? `Add to cart${results.quantity > 1 ? ` · ${results.quantity}` : ""}` : "Restaurant closed"}</button>
+          <button disabled={busy || !dish.restaurant_is_open} onClick={() => void requestChat({ action: "add_item", dishId: dish.id, dishName: dish.name, restaurantId: dish.restaurant_id, restaurantName: dish.restaurant_name, quantity: results.quantity })} className="mt-3 w-full rounded-xl bg-leaf px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-50">{dish.restaurant_is_open ? `Add to cart${results.quantity > 1 ? ` · ${results.quantity}` : ""}` : "Restaurant closed"}</button>
         </article>)}
       </div>;
     }
@@ -303,7 +303,7 @@ export default function Home() {
         <div className="flex justify-between gap-2"><h3 className="text-base font-semibold tracking-tight">{dish.name}</h3><span className="font-bold">{money(dish.price)}</span></div>
         {displayDescription(dish.description) && <p className="mt-2 line-clamp-2 text-xs leading-5 text-stone-600">{displayDescription(dish.description)}</p>}
         <div className="mt-3 flex flex-wrap gap-1.5 text-[10px] font-medium"><span className="rounded-full bg-stone-100 px-2 py-1">Spice {dish.spice_level}/5</span>{dish.allergens?.length ? <span className="rounded-full bg-amber-50 px-2 py-1 text-amber-900">Contains {dish.allergens.join(", ")}</span> : <span className="rounded-full bg-emerald-50 px-2 py-1 text-emerald-800">No listed allergens</span>}</div>
-        <button disabled={busy || !results.restaurant.is_open} onClick={() => void requestChat({ action: "add_item", dishId: dish.id, restaurantId: results.restaurant.id, restaurantName: results.restaurant.name })} className="mt-3 w-full rounded-xl bg-leaf px-3 py-2.5 text-xs font-semibold text-white disabled:opacity-50">{results.restaurant.is_open ? "Add to cart" : "Restaurant closed"}</button>
+        <button disabled={busy || !results.restaurant.is_open} onClick={() => void requestChat({ action: "add_item", dishId: dish.id, dishName: dish.name, restaurantId: results.restaurant.id, restaurantName: results.restaurant.name })} className="mt-3 w-full rounded-xl bg-leaf px-3 py-2.5 text-xs font-semibold text-white disabled:opacity-50">{results.restaurant.is_open ? "Add to cart" : "Restaurant closed"}</button>
       </article>)}
       </div>
     </div>;

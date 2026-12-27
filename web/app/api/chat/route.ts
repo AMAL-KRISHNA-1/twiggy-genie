@@ -118,7 +118,7 @@ function emitPreview(controller: ReadableStreamDefaultController<Uint8Array>, pr
 
 export async function POST(request: NextRequest) {
   const body = await request.json();
-  const { message = "", token, confirmationId, highValueArmed, action, restaurantId, restaurantName, dishId, quantity = 1 } = body;
+  const { message = "", token, confirmationId, highValueArmed, action, restaurantId, restaurantName, dishId, dishName, quantity = 1 } = body;
   const history = Array.isArray(body.history)
     ? body.history.filter((item: Json) => item && ["you", "genie"].includes(item.role) && typeof item.text === "string")
       .slice(-6).map((item: Json) => ({ role: item.role, text: item.text.slice(0, 300) }))
@@ -173,14 +173,21 @@ export async function POST(request: NextRequest) {
               }
               const currentRestaurant = currentCart?.restaurant_name;
               const attemptedRestaurant = typeof restaurantName === "string" ? restaurantName : "that restaurant";
+              const attemptedDish = typeof dishName === "string" ? dishName : "that dish";
               const alreadyOrdering = currentRestaurant
                 ? `Your cart already has items from ${currentRestaurant}.`
                 : "Your cart already has items from another restaurant.";
               const target = currentRestaurant && currentRestaurant !== attemptedRestaurant
-                ? ` You tried to add from ${attemptedRestaurant}.`
+                ? ` I did not add ${attemptedDish} from ${attemptedRestaurant}.`
                 : "";
+              const currentItems = Array.isArray(currentCart?.items) ? currentCart.items : [];
+              const currentItemNames = currentItems.map((item: Json) => item.name).filter(Boolean);
+              const currentItemSummary = currentItemNames.length
+                ? ` The cart still contains ${currentItemNames.join(", ")}.`
+                : " The current cart was left unchanged.";
+              event(controller, "state", { confirmationId: null, highValueArmed: false });
               event(controller, "assistant", {
-                text: `${alreadyOrdering}${target} I left your cart unchanged. Keep this order by choosing dishes from ${currentRestaurant ?? "the current restaurant"}, or place it before starting a new cart.`,
+                text: `${alreadyOrdering}${target}${currentItemSummary} The previous preview was cleared. To order ${attemptedDish}, remove the current cart item${currentItems.length === 1 ? "" : "s"} and add it again.`,
               });
             } else if (/violates your diet profile/i.test(detail)) {
               event(controller, "assistant", { text: `That dish does not fit your ${user.diet} diet, so I left your cart unchanged.` });
