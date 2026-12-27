@@ -50,6 +50,7 @@ async function profile(token: string) {
 const STOP_WORDS = new Set([
   "add", "all", "and", "any", "are", "available", "best", "bring", "can", "delicious", "dish", "dishes", "find", "five", "for", "four", "get", "give", "good", "highest", "i", "in", "is", "jain", "list", "me", "meal", "meals", "menu", "near", "nearby", "of", "one", "open", "order", "options", "places", "place", "please", "rated", "rating", "recommend", "restaurant", "restaurants", "show", "some", "something", "south", "spicy", "suggest", "the", "there", "three", "to", "top", "two", "under", "vegetarian", "veg", "within", "what", "which", "want", "with", "below", "fresh", "light", "cuisine", "food", "foods", "eggetarian", "nonveg", "chinese", "italian", "mexican", "thai", "indian", "anything",
 ]);
+const SORT_WORDS = new Set(["most", "least", "expensive", "cheapest", "cheaper", "priciest", "costly", "costliest", "price", "prices", "highest", "lowest", "mildest", "affordable"]);
 const CUISINES = ["south indian", "north indian", "chinese", "italian", "mexican", "thai"];
 const ALLERGEN_ALIASES: Record<string, string> = { peanuts: "peanut", "tree nuts": "tree_nut", "tree nut": "tree_nut", milk: "dairy" };
 
@@ -68,7 +69,16 @@ function queryTerms(text: string) {
         ? word.slice(0, -2)
         : word.endsWith("s") ? word.slice(0, -1) : word)
     .map((word) => aliases[word] ?? word)
-    .filter((word) => word.length > 2 && !STOP_WORDS.has(word)) ?? [];
+    .filter((word) => word.length > 2 && !STOP_WORDS.has(word) && !SORT_WORDS.has(word)) ?? [];
+}
+
+function requestedSort(text: string): "relevance" | "price_low" | "price_high" | "rating_high" | "spice_low" {
+  const lower = text.toLowerCase();
+  if (/\b(?:most|highest|top)\s+(?:expensive|priced)|\bpriciest\b|\bcostliest\b/.test(lower)) return "price_high";
+  if (/\b(?:cheapest|least expensive|lowest priced|most affordable)\b/.test(lower)) return "price_low";
+  if (/\b(?:highest rated|top rated|best rated)\b/.test(lower)) return "rating_high";
+  if (/\b(?:mildest|least spicy|not spicy|less spicy)\b/.test(lower)) return "spice_low";
+  return "relevance";
 }
 
 function dietAllows(user: Json, dish: Json) {
@@ -275,6 +285,7 @@ export async function POST(request: NextRequest) {
         const limit = text.match(/\b(?:under|below|within|less\s+than|up\s+to|at\s+most)\s*(?:₹|rs\.?|inr)?\s*(\d+)/i);
         const maxPrice = modelIntent?.maxPrice ?? (limit ? Number(limit[1]) : null);
         const searchCity = modelIntent?.city ?? user.city;
+        const sortBy = modelIntent?.sort && modelIntent.sort !== "relevance" ? modelIntent.sort : requestedSort(text);
         const cuisine = modelIntent?.cuisine ?? CUISINES.find((word) => lower.includes(word));
         const searchInput: Json = { city: user.city, diet: user.diet, is_open: true };
         searchInput.city = searchCity;
@@ -290,7 +301,7 @@ export async function POST(request: NextRequest) {
 
         const terms = (modelIntent?.terms ?? queryTerms(text)).filter((term) => !CUISINES.some((c) => c.split(" ").includes(term)));
         const restaurantIntent = modelIntent?.kind === "restaurants" || /\b(?:find|show|list|what|which)\s+(?:(?:some|are|the|available|open)\s+)*restaurants?\b|\brestaurants?\s+(?:called|named)\b|\bcuisines?\b/i.test(lower);
-        const broadDishIntent = modelIntent?.kind === "dishes" || maxPrice !== null || /\b(?:food|foods|dish|dishes|meal|meals|menu|options)\b|\bwhat\s+can\s+i\s+eat\b/i.test(lower);
+        const broadDishIntent = modelIntent?.kind === "dishes" || maxPrice !== null || sortBy !== "relevance" || /\b(?:food|foods|dish|dishes|meal|meals|menu|options)\b|\bwhat\s+can\s+i\s+eat\b/i.test(lower);
         if (restaurantIntent) {
           const matches = terms.length
             ? restaurants.filter((restaurant: Json) => terms.every((term) => `${restaurant.name} ${restaurant.cuisine}`.toLowerCase().includes(term)))
@@ -350,13 +361,20 @@ export async function POST(request: NextRequest) {
         }
 
         if (safeMatches.length) {
-          safeMatches.sort((a, b) => Number(b.rating ?? 0) - Number(a.rating ?? 0) || Number(b.restaurant_rating ?? 0) - Number(a.restaurant_rating ?? 0) || Number(a.price ?? 0) - Number(b.price ?? 0));
+          safeMatches.sort((a, b) => {
+            const priceDifference = Number(a.price ?? 0) - Number(b.price ?? 0);
+            if (sortBy === "price_high") return -priceDifference || Number(b.rating ?? 0) - Number(a.rating ?? 0);
+            if (sortBy === "price_low") return priceDifference || Number(b.rating ?? 0) - Number(a.rating ?? 0);
+            if (sortBy === "spice_low") return Number(a.spice_level ?? 0) - Number(b.spice_level ?? 0) || Number(b.rating ?? 0) - Number(a.rating ?? 0);
+            return Number(b.rating ?? 0) - Number(a.rating ?? 0) || Number(b.restaurant_rating ?? 0) - Number(a.restaurant_rating ?? 0) || priceDifference;
+          });
           event(controller, "results", { type: "dishes", dishes: safeMatches.slice(0, 24), quantity: requestedQuantity(text) });
           const reasons = Array.from(new Set<string>(blockedMatches.flatMap((match) => match.reasons)));
           const blockedNote = blockedMatches.length ? ` I left out ${blockedMatches.length} matching dish(es) because they conflict with your profile (${reasons.join("; ")}).` : "";
           const budgetNote = maxPrice !== null ? ` under \u20B9${maxPrice.toLocaleString("en-IN")}` : "";
           const queryNote = terms.length ? `matching “${terms.join(" ")}"` : "available";
-          event(controller, "assistant", { text: `I found ${safeMatches.length} profile-safe ${queryNote} dish(es)${budgetNote} in ${user.city}.${blockedNote} Choose one below to add it to your cart.` });
+          const rankingNote = sortBy === "price_high" ? " Sorted from most expensive." : sortBy === "price_low" ? " Sorted from cheapest." : sortBy === "rating_high" ? " Sorted by highest rating." : sortBy === "spice_low" ? " Sorted from mildest." : "";
+          event(controller, "assistant", { text: `I found ${safeMatches.length} profile-safe ${queryNote} dish(es)${budgetNote} in ${searchCity}.${rankingNote}${blockedNote} Choose one below to add it to your cart.` });
         } else if (blockedMatches.length) {
           const first = blockedMatches[0];
           event(controller, "assistant", {
@@ -364,6 +382,8 @@ export async function POST(request: NextRequest) {
           });
         } else if (broadDishIntent && maxPrice !== null && overBudgetCount) {
           event(controller, "assistant", { text: `I checked open menus in ${searchCity}, but no dishes under \u20B9${maxPrice.toLocaleString("en-IN")} matched your profile. Try a higher budget or ask for a specific dish.` });
+        } else if (sortBy !== "relevance") {
+          event(controller, "assistant", { text: `I could not find any profile-safe dishes to rank in ${searchCity}. Want me to search another city?` });
         } else {
           event(controller, "assistant", { text: `I checked open menus in ${searchCity}, but found no dish matching “${terms.join(" ")}” that fits your profile. I did not substitute an unrelated dish. Want me to search another city?` });
         }
