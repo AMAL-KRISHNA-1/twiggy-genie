@@ -155,6 +155,37 @@ export async function POST(request: NextRequest) {
           return;
         }
 
+        const availableCities = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"];
+        const cityChange = text.match(/\b(?:change|switch|update|set)\b.*?\bcity\b(?:\s+(?:to|as)\s+(.+?))?[.!?]*$/i);
+        if (cityChange) {
+          const requestedCity = cityChange[1]?.trim().replace(/[.!?]+$/, "");
+          if (!requestedCity) {
+            event(controller, "assistant", { text: `Which city should I use? Current restaurant listings are in ${availableCities.join(", ")}. You can say “change my city to Bengaluru,” for example.` });
+            controller.close();
+            return;
+          }
+          const aliases: Record<string, string> = { bangalore: "Bengaluru" };
+          const city = aliases[requestedCity.toLowerCase()] ?? availableCities.find((item) => item.toLowerCase() === requestedCity.toLowerCase());
+          if (!city) {
+            event(controller, "assistant", { text: `I don’t have restaurant listings for ${requestedCity} yet. Available cities are ${availableCities.join(", ")}.` });
+            controller.close();
+            return;
+          }
+          const response = await fetch(`${backendBase}/api/profile`, {
+            method: "PATCH",
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ city }),
+            cache: "no-store",
+          });
+          const updated = await response.json();
+          if (!response.ok) throw new Error(updated.detail ?? "Could not update your city preference.");
+          event(controller, "profile", updated);
+          event(controller, "state", { confirmationId: null, highValueArmed: false });
+          event(controller, "assistant", { text: `Done. I changed your profile city to ${updated.city}. I’ll use it for future restaurant searches.` });
+          controller.close();
+          return;
+        }
+
         if (action === "add_item" && typeof dishId === "string") {
           try {
             const cart = await call("add_to_cart", { dish_id: dishId, quantity: Number(quantity) || 1 });
@@ -373,7 +404,7 @@ export async function POST(request: NextRequest) {
         const parsedMaximum = limit ? Number(limit[1].replaceAll(",", "")) : null;
         const minPrice = modelIntent?.minPrice ?? parsedMinimum;
         const maxPrice = modelIntent?.maxPrice ?? parsedMaximum;
-        const cityNames = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"];
+        const cityNames = availableCities;
         const cityFollowup = /which city should i search/.test(lastAssistantMessage)
           ? cityNames.find((city) => new RegExp(`^${city}$`, "i").test(text.trim())) ?? null
           : null;
@@ -387,7 +418,11 @@ export async function POST(request: NextRequest) {
         const found = await call("search_restaurants", searchInput);
         const restaurants = found.restaurants ?? [];
         if (!restaurants.length) {
-          event(controller, "assistant", { text: "I could not find an open restaurant matching your profile and filters. Try another cuisine or budget." });
+          const currentCityIsSupported = availableCities.some((city) => city.toLowerCase() === searchCity.toLowerCase());
+          const responseText = !currentCityIsSupported && searchCity.toLowerCase() === user.city.toLowerCase()
+            ? `I don’t have restaurant listings in ${searchCity} yet. Current listings are in ${availableCities.join(", ")}. Say “change my city to Bengaluru” to update your saved city.`
+            : "I could not find an open restaurant matching your profile and filters. Try another cuisine or budget.";
+          event(controller, "assistant", { text: responseText });
           controller.close();
           return;
         }
