@@ -82,7 +82,7 @@ Sample full run (2026-12-25): 39/40 task checks passed (97.5%), 0 tool/guardrail
 
 ### AI usage log
 
-- Search intent can use Gemini `gemini-3.5-flash-lite` when `GEMINI_API_KEY` is set in the web environment. Only the current chat message is sent for intent parsing; session tokens, passwords, profile, and database data are not sent. Set the key in Vercel Project Settings > Environment Variables to enable it in production.
+- Search intent can use Gemini `gemini-3.5-flash-lite` when `GEMINI_API_KEY` is set in the web environment. The current message and up to six recent chat messages are sent for intent parsing; session tokens, passwords, profile, and database data are not sent. Set the key in Vercel Project Settings > Environment Variables to enable it in production.
 - Google AI Studio's free-tier data terms may allow submitted content to be used to improve Google products. Review Google's current terms before enabling Gemini for real customer conversations; use an appropriate paid tier for sensitive traffic.
 - Without a Gemini key, the deterministic parser remains available. Gemini classifies search intent and extracts terms/filters; it cannot execute MCP tools or place an order. App code calls the existing per-user MCP tools, while backend guardrails and explicit confirmation remain authoritative.
 - The evaluation planner remains deterministic and reports $0 model cost. Live chat intent parsing uses Gemini only when configured, so its latency and cost depend on the selected model and account tier.

@@ -176,7 +176,7 @@ export default function Home() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...options, token, confirmationId, highValueArmed }),
+        body: JSON.stringify({ ...options, token, confirmationId, highValueArmed, history: messages.slice(-6).map(({ role, text }) => ({ role, text })) }),
       });
       if (!response.ok || !response.body) throw new Error("Genie could not reach the backend.");
       const reader = response.body.getReader();

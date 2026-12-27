@@ -48,7 +48,7 @@ Restaurants own dishes. A cart belongs to one user and one restaurant; cart item
 - MCP is stateless JSON response mode, so each request carries its token and is independently authenticated. Backend pool size is bounded to five connections for small PostgreSQL tiers.
 - The order simulator advances active orders on a configurable interval; status timing is illustrative, not a restaurant integration.
 - The eval runner reports zero model cost because there is no model call. Its task score is computed from the intent's declared expected checks and live tool results, so it measures integration and safety behavior, not human-rated answer quality.
-- AI usage log: optional Gemini intent parsing uses `gemini-3.5-flash-lite` via the Gemini API when `GEMINI_API_KEY` is configured. It receives only the current chat message and returns structured intent/filters; it receives no bearer token or profile and has no order execution authority. Without a key, deterministic intent parsing is used. Evaluation stays deterministic.
+- AI usage log: optional Gemini intent parsing uses `gemini-3.5-flash-lite` via the Gemini API when `GEMINI_API_KEY` is configured. It receives the current chat message and up to six recent messages, then returns structured intent/filters; it receives no bearer token or profile and has no order execution authority. Without a key, deterministic intent parsing is used. Evaluation stays deterministic.
 - Google AI Studio free-tier data handling may allow submitted content to improve Google products; review current provider terms before enabling for sensitive traffic.
 
 ## MCP host allowlist

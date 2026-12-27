@@ -50,7 +50,7 @@ async function profile(token: string) {
 const STOP_WORDS = new Set([
   "add", "all", "and", "any", "are", "available", "best", "bring", "can", "delicious", "dish", "dishes", "find", "five", "for", "four", "get", "give", "good", "highest", "i", "in", "is", "jain", "list", "me", "meal", "meals", "menu", "near", "nearby", "of", "one", "open", "order", "options", "places", "place", "please", "rated", "rating", "recommend", "restaurant", "restaurants", "show", "some", "something", "south", "spicy", "suggest", "the", "there", "three", "to", "top", "two", "under", "vegetarian", "veg", "within", "what", "which", "want", "with", "below", "fresh", "light", "cuisine", "food", "foods", "eggetarian", "nonveg", "chinese", "italian", "mexican", "thai", "indian", "anything",
 ]);
-const SORT_WORDS = new Set(["most", "least", "expensive", "cheapest", "cheaper", "priciest", "costly", "costliest", "price", "prices", "highest", "lowest", "mildest", "affordable"]);
+const SORT_WORDS = new Set(["above", "at", "least", "more", "than", "over", "starting", "from", "minimum", "most", "least", "expensive", "cheapest", "cheaper", "priciest", "costly", "costliest", "price", "prices", "highest", "lowest", "mildest", "affordable"]);
 const CUISINES = ["south indian", "north indian", "chinese", "italian", "mexican", "thai"];
 const ALLERGEN_ALIASES: Record<string, string> = { peanuts: "peanut", "tree nuts": "tree_nut", "tree nut": "tree_nut", milk: "dairy" };
 
@@ -119,6 +119,10 @@ function emitPreview(controller: ReadableStreamDefaultController<Uint8Array>, pr
 export async function POST(request: NextRequest) {
   const body = await request.json();
   const { message = "", token, confirmationId, highValueArmed, action, restaurantId, restaurantName, dishId, quantity = 1 } = body;
+  const history = Array.isArray(body.history)
+    ? body.history.filter((item: Json) => item && ["you", "genie"].includes(item.role) && typeof item.text === "string")
+      .slice(-6).map((item: Json) => ({ role: item.role, text: item.text.slice(0, 300) }))
+    : [];
   if (!token || (typeof message !== "string" && !action)) {
     return Response.json({ error: "Sign in and enter a message." }, { status: 400 });
   }
@@ -183,7 +187,11 @@ export async function POST(request: NextRequest) {
         }
 
         const yes = /^(yes|yes please|confirm|place it)[.! ]*$/i.test(text);
-        if (yes && confirmationId) {
+        const lastAssistantMessage = [...history].reverse().find((item: { role: string }) => item.role === "genie")?.text.toLowerCase() ?? "";
+        const assistantAskedForOrderConfirmation = /review (?:the|your|updated) cart preview/i.test(lastAssistantMessage)
+          || /reply.*yes.*place the order/i.test(lastAssistantMessage)
+          || /reply yes once more/i.test(lastAssistantMessage);
+        if (yes && confirmationId && assistantAskedForOrderConfirmation) {
           if (highValueArmed) {
             const order = await call("place_order", { confirmation_id: confirmationId, double_confirmed: true });
             event(controller, "order", order);
@@ -206,6 +214,11 @@ export async function POST(request: NextRequest) {
           return;
         }
         if (yes) {
+          if (/search another city|look in another city/.test(lastAssistantMessage)) {
+            event(controller, "assistant", { text: "Which city should I search? The available cities are Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, and Pune." });
+            controller.close();
+            return;
+          }
           event(controller, "assistant", { text: "There is no pending order preview to confirm. Ask me to prepare an order first." });
           controller.close();
           return;
@@ -303,7 +316,7 @@ export async function POST(request: NextRequest) {
 
         let modelIntent: Awaited<ReturnType<typeof understandSearchIntent>> = null;
         try {
-          modelIntent = await understandSearchIntent(text);
+          modelIntent = await understandSearchIntent(text, history);
         } catch {
           // Model outages fall back to the deterministic parser below.
         }
@@ -313,9 +326,17 @@ export async function POST(request: NextRequest) {
           return;
         }
 
-        const limit = text.match(/\b(?:under|below|within|less\s+than|up\s+to|at\s+most)\s*(?:₹|rs\.?|inr)?\s*(\d+)/i);
-        const maxPrice = modelIntent?.maxPrice ?? (limit ? Number(limit[1]) : null);
-        const searchCity = modelIntent?.city ?? user.city;
+        const limit = text.match(/\b(?:under|below|within|less\s+than|up\s+to|at\s+most)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*)/i);
+        const minimum = text.match(/\b(?:above|over|more\s+than|at\s+least|starting\s+at|from)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*)/i);
+        const parsedMinimum = minimum ? Number(minimum[1].replaceAll(",", "")) : null;
+        const parsedMaximum = limit ? Number(limit[1].replaceAll(",", "")) : null;
+        const minPrice = modelIntent?.minPrice ?? parsedMinimum;
+        const maxPrice = modelIntent?.maxPrice ?? parsedMaximum;
+        const cityNames = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"];
+        const cityFollowup = /which city should i search/.test(lastAssistantMessage)
+          ? cityNames.find((city) => new RegExp(`^${city}$`, "i").test(text.trim())) ?? null
+          : null;
+        const searchCity = modelIntent?.city ?? cityFollowup ?? user.city;
         const sortBy = modelIntent?.sort && modelIntent.sort !== "relevance" ? modelIntent.sort : requestedSort(text);
         const cuisine = modelIntent?.cuisine ?? CUISINES.find((word) => lower.includes(word));
         const searchInput: Json = { city: user.city, diet: user.diet, is_open: true };
@@ -330,9 +351,12 @@ export async function POST(request: NextRequest) {
           return;
         }
 
-        const terms = (modelIntent?.terms ?? queryTerms(text)).filter((term) => !CUISINES.some((c) => c.split(" ").includes(term)));
+        const previousSearch = cityFollowup
+          ? [...history].reverse().find((item: { role: string; text: string }) => item.role === "you" && !/^(yes|yes please)[.! ]*$/i.test(item.text))?.text
+          : null;
+        const terms = (modelIntent?.terms ?? queryTerms(previousSearch ?? text)).filter((term) => !CUISINES.some((c) => c.split(" ").includes(term)));
         const restaurantIntent = modelIntent?.kind === "restaurants" || /\b(?:find|show|list|what|which)\s+(?:(?:some|are|the|available|open)\s+)*restaurants?\b|\brestaurants?\s+(?:called|named)\b|\bcuisines?\b/i.test(lower);
-        const broadDishIntent = modelIntent?.kind === "dishes" || maxPrice !== null || sortBy !== "relevance" || /\b(?:food|foods|dish|dishes|meal|meals|menu|options)\b|\bwhat\s+can\s+i\s+eat\b/i.test(lower);
+        const broadDishIntent = modelIntent?.kind === "dishes" || minPrice !== null || maxPrice !== null || sortBy !== "relevance" || /\b(?:food|foods|dish|dishes|meal|meals|menu|options)\b|\bwhat\s+can\s+i\s+eat\b/i.test(lower);
         if (restaurantIntent) {
           const matches = terms.length
             ? restaurants.filter((restaurant: Json) => terms.every((term) => `${restaurant.name} ${restaurant.cuisine}`.toLowerCase().includes(term)))
@@ -358,6 +382,7 @@ export async function POST(request: NextRequest) {
         const safeMatches: Json[] = [];
         const blockedMatches: Array<{ name: string; reasons: string[] }> = [];
         let overBudgetCount = 0;
+        let underBudgetCount = 0;
         const menuCandidates = restaurants.slice(0, 20);
         for (let offset = 0; offset < menuCandidates.length; offset += 5) {
           const batch = menuCandidates.slice(offset, offset + 5);
@@ -369,6 +394,10 @@ export async function POST(request: NextRequest) {
             for (const dish of menu.dishes as Json[]) {
               const dishName = String(dish.name).toLowerCase();
               if (terms.length && !terms.every((term) => dishName.includes(term))) continue;
+              if (minPrice !== null && Number(dish.price) < minPrice) {
+                underBudgetCount += 1;
+                continue;
+              }
               if (maxPrice !== null && Number(dish.price) > maxPrice) {
                 overBudgetCount += 1;
                 continue;
@@ -402,7 +431,10 @@ export async function POST(request: NextRequest) {
           event(controller, "results", { type: "dishes", dishes: safeMatches.slice(0, 24), quantity: requestedQuantity(text) });
           const reasons = Array.from(new Set<string>(blockedMatches.flatMap((match) => match.reasons)));
           const blockedNote = blockedMatches.length ? ` I left out ${blockedMatches.length} matching dish(es) because they conflict with your profile (${reasons.join("; ")}).` : "";
-          const budgetNote = maxPrice !== null ? ` under \u20B9${maxPrice.toLocaleString("en-IN")}` : "";
+          const budgetNote = minPrice !== null && maxPrice !== null
+            ? ` between \u20B9${minPrice.toLocaleString("en-IN")} and \u20B9${maxPrice.toLocaleString("en-IN")}`
+            : minPrice !== null ? ` over \u20B9${minPrice.toLocaleString("en-IN")}`
+              : maxPrice !== null ? ` under \u20B9${maxPrice.toLocaleString("en-IN")}` : "";
           const queryNote = terms.length ? `matching “${terms.join(" ")}"` : "available";
           const rankingNote = sortBy === "price_high" ? " Sorted from most expensive." : sortBy === "price_low" ? " Sorted from cheapest." : sortBy === "rating_high" ? " Sorted by highest rating." : sortBy === "spice_low" ? " Sorted from mildest." : "";
           event(controller, "assistant", { text: `I found ${safeMatches.length} profile-safe ${queryNote} dish(es)${budgetNote} in ${searchCity}.${rankingNote}${blockedNote} Choose one below to add it to your cart.` });
@@ -411,8 +443,11 @@ export async function POST(request: NextRequest) {
           event(controller, "assistant", {
             text: `I found ${first.name}, but your ${first.reasons.join(" and ")} profile blocks it, so I will not add it. I checked ${searchCity} and found no matching safe dishes${maxPrice !== null ? ` under \u20B9${maxPrice.toLocaleString("en-IN")}` : ""}. Try another dish or ask me to search another city.`,
           });
-        } else if (broadDishIntent && maxPrice !== null && overBudgetCount) {
-          event(controller, "assistant", { text: `I checked open menus in ${searchCity}, but no dishes under \u20B9${maxPrice.toLocaleString("en-IN")} matched your profile. Try a higher budget or ask for a specific dish.` });
+        } else if (broadDishIntent && (minPrice !== null || maxPrice !== null) && (overBudgetCount || underBudgetCount)) {
+          const budgetRange = minPrice !== null && maxPrice !== null
+            ? `between \u20B9${minPrice.toLocaleString("en-IN")} and \u20B9${maxPrice.toLocaleString("en-IN")}`
+            : minPrice !== null ? `over \u20B9${minPrice.toLocaleString("en-IN")}` : `under \u20B9${maxPrice?.toLocaleString("en-IN")}`;
+          event(controller, "assistant", { text: `I checked open menus in ${searchCity}, but no dishes ${budgetRange} matched your profile. Try a different budget or ask for a specific dish.` });
         } else if (sortBy !== "relevance") {
           event(controller, "assistant", { text: `I could not find any profile-safe dishes to rank in ${searchCity}. Want me to search another city?` });
         } else {
