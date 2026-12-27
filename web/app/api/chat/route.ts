@@ -118,7 +118,7 @@ function emitPreview(controller: ReadableStreamDefaultController<Uint8Array>, pr
 
 export async function POST(request: NextRequest) {
   const body = await request.json();
-  const { message = "", token, confirmationId, highValueArmed, action, restaurantId, dishId, quantity = 1 } = body;
+  const { message = "", token, confirmationId, highValueArmed, action, restaurantId, restaurantName, dishId, quantity = 1 } = body;
   if (!token || (typeof message !== "string" && !action)) {
     return Response.json({ error: "Sign in and enter a message." }, { status: 400 });
   }
@@ -133,9 +133,40 @@ export async function POST(request: NextRequest) {
         const call = (name: string, input: Json = {}) => mcp(token, name, input, trace);
 
         if (action === "add_item" && typeof dishId === "string") {
-          const cart = await call("add_to_cart", { dish_id: dishId, quantity: Number(quantity) || 1 });
-          event(controller, "cart", cart);
-          emitPreview(controller, await call("preview_order", {}));
+          try {
+            const cart = await call("add_to_cart", { dish_id: dishId, quantity: Number(quantity) || 1 });
+            event(controller, "cart", cart);
+            emitPreview(controller, await call("preview_order", {}));
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : "";
+            if (/one restaurant only/i.test(detail)) {
+              let currentCart: Json | null = null;
+              try {
+                const refreshedCart = await call("view_cart", {});
+                currentCart = refreshedCart;
+                event(controller, "cart", refreshedCart);
+              } catch {
+                // The cart panel keeps its last known state if refresh fails.
+              }
+              const currentRestaurant = currentCart?.restaurant_name;
+              const attemptedRestaurant = typeof restaurantName === "string" ? restaurantName : "that restaurant";
+              const alreadyOrdering = currentRestaurant
+                ? `Your cart already has items from ${currentRestaurant}.`
+                : "Your cart already has items from another restaurant.";
+              const target = currentRestaurant && currentRestaurant !== attemptedRestaurant
+                ? ` You tried to add from ${attemptedRestaurant}.`
+                : "";
+              event(controller, "assistant", {
+                text: `${alreadyOrdering}${target} I left your cart unchanged. Keep this order by choosing dishes from ${currentRestaurant ?? "the current restaurant"}, or place it before starting a new cart.`,
+              });
+            } else if (/violates your diet profile/i.test(detail)) {
+              event(controller, "assistant", { text: `That dish does not fit your ${user.diet} diet, so I left your cart unchanged.` });
+            } else if (/contains an allergen from your profile/i.test(detail)) {
+              event(controller, "assistant", { text: "That dish conflicts with an allergen in your profile, so I left your cart unchanged." });
+            } else {
+              event(controller, "assistant", { text: "I could not add that dish right now. Your cart was left unchanged; please try again or choose another dish." });
+            }
+          }
           controller.close();
           return;
         }
