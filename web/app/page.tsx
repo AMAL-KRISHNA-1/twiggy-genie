@@ -121,7 +121,8 @@ export default function Home() {
         ...(action === "signup" ? preferences : {}),
       };
         let response: Response | undefined;
-        const maxAttempts = action === "login" ? 2 : 1;
+        const retryDelays = [2_000, 5_000, 10_000, 15_000, 20_000, 20_000];
+        const maxAttempts = action === "login" ? retryDelays.length + 1 : 1;
         for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
           try {
             response = await fetch("/api/auth", {
@@ -131,13 +132,15 @@ export default function Home() {
             });
           } catch (error) {
             if (attempt === maxAttempts) throw error;
-            setNotice("The backend is waking up. Retrying sign in…");
-            await new Promise((resolve) => setTimeout(resolve, 1500));
+            const delay = retryDelays[attempt - 1] ?? 0;
+            setNotice(`Render may be waking from idle. Retrying sign in (${attempt + 1}/${maxAttempts})...`);
+            await new Promise((resolve) => setTimeout(resolve, delay));
             continue;
           }
           if (response.ok || response.status < 500 || attempt === maxAttempts) break;
-          setNotice("The backend is waking up. Retrying sign in…");
-          await new Promise((resolve) => setTimeout(resolve, 1500));
+          const delay = retryDelays[attempt - 1] ?? 0;
+          setNotice(`Render may be waking from idle. Retrying sign in (${attempt + 1}/${maxAttempts})...`);
+          await new Promise((resolve) => setTimeout(resolve, delay));
         }
         if (!response) throw new Error("Sign in failed");
       const data = await response.json().catch(() => ({}));
