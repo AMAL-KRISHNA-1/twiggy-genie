@@ -36,7 +36,8 @@ Twiggy Genie is a profile-aware food ordering assistant. The Next.js app streams
 
 - Frontend: [twiggy-genie-zeta-henna.vercel.app](https://twiggy-genie-zeta-henna.vercel.app)
 - Backend and MCP: [twiggy-genie-xv14.onrender.com](https://twiggy-genie-xv14.onrender.com)
-- Set the Render service's `MCP_ALLOWED_HOSTS` to include `twiggy-genie-xv14.onrender.com`; otherwise MCP requests can be rejected by the SDK host check. Render's free tier may cold start, so the first API/MCP request can take noticeably longer.
+- Set the Render service's `MCP_ALLOWED_HOSTS` to include `twiggy-genie-xv14.onrender.com`; otherwise MCP requests can be rejected by the SDK host check.
+- The backend currently uses Render's Free compute. It spins down after 15 minutes without inbound traffic; the first request wakes it and can take 50 seconds or more. Login retries server failures for about 72 seconds, so let the retry finish before restarting the service. If it still fails, inspect Render logs and confirm Render's `DATABASE_URL` points to the current Neon endpoint. A paid instance is required for guaranteed always-on compute. Keeping a Free instance warm with external pings uses nearly all of Render's 750 monthly free instance hours for one service.
 - Server routes use `BACKEND_URL` when configured. In a Vercel runtime with no override, they default to the Render backend above; local development defaults to `http://127.0.0.1:8000`.
 - Incognito end-to-end verification: Order **#33** was placed after preview confirmation and polled to **ACCEPTED**; the run showed **21 MCP calls**.
 
@@ -45,6 +46,8 @@ Twiggy Genie is a profile-aware food ordering assistant. The Next.js app streams
 - **Quick eval session:** choose diet, city, budget, and comma-separated allergens on the landing screen. This calls `POST /api/eval/token` and is the simplest local test login.
 - **Account:** create an account with email/password, or log in with an existing account. Signup needs at least eight password characters.
 - Ask for a dish or restaurant, then refine the result in another turn. `make it two` updates a single cart line; a swap request finds a lower-spice eligible option on the current restaurant menu. Genie asks a clarifying question if there is no clear target.
+- Say `change my city to Bengaluru` or `change my diet to nonveg` to update saved preferences in chat. Restaurant listings currently cover Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, and Pune; other profile cities return an explanation instead of an empty generic result.
+- Adding a dish from the same restaurant keeps existing cart items and adds the selected dish. A different restaurant is rejected to preserve the one-restaurant cart; the app names the rejected dish and clears the old preview.
 - A cart preview is always shown before placing an order. Reply `yes` (or use the preview button). A total above ₹2,000 requires another `yes`. The backend confirmation is single-use and expires after five minutes.
 - Track or cancel by order number, for example `track order #123`.
 
@@ -77,7 +80,7 @@ Sample full run (2026-12-25): 39/40 task checks passed (97.5%), 0 tool/guardrail
 
 - **M1/M2:** backend auth, profile, restaurant/menu, cart/order APIs and per-user scoping implemented.
 - **M3/M5:** authenticated MCP server and backend guardrails implemented.
-- **M4/G1:** Next.js chat, streamed tool trace, cart and confirmation/status panels implemented. Search intent can use Gemini when `GEMINI_API_KEY` is configured; deterministic routing remains the fallback.
+- **M4/G1:** Next.js chat, streamed tool trace, editable preferences, cart and confirmation/status panels implemented. Search intent can use Gemini when `GEMINI_API_KEY` is configured; deterministic routing remains the fallback.
 - **M6:** 40-intent API/MCP evaluation runner implemented; run it locally to generate the current dataset-specific summary.
 
 ### AI usage log

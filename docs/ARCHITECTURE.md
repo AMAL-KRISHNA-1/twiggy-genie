@@ -26,6 +26,7 @@ The web route keeps MCP protocol details and the backend origin on the server. B
 - Backend and MCP: [https://twiggy-genie-xv14.onrender.com](https://twiggy-genie-xv14.onrender.com)
 - Render's `MCP_ALLOWED_HOSTS` must include `twiggy-genie-xv14.onrender.com`, or the MCP SDK host protection can reject requests. Render free-tier cold starts can delay the first request.
 - All Next.js backend proxies share one server-only base URL: `BACKEND_URL` if configured, the Render URL in Vercel, and loopback locally. Login, session, chat, and order polling therefore use the same backend.
+- The Render backend is on Free compute. Render spins it down after 15 minutes without inbound traffic; waking can take 50 seconds or more. The login UI retries 5xx/network failures up to seven times over about 72 seconds. This improves cold-start handling but cannot keep Render awake or recover from a failed startup. If retries expire, check Render logs and its `DATABASE_URL` against the active Neon endpoint. A paid compute plan is needed for always-on behavior; external keepalive pings use nearly all of the 750 monthly free instance hours for one service.
 - Incognito end-to-end verification placed Order #33 after the confirmation preview and polled its state to `ACCEPTED`; the session recorded 21 MCP calls.
 
 ## Data model
@@ -39,6 +40,7 @@ Restaurants own dishes. A cart belongs to one user and one restaurant; cart item
 3. Search and mutation logic checks diet hierarchy, normalized allergens, restaurant open state, and server-calculated totals. Dataset descriptions are wrapped as untrusted text.
 4. Chat may add an eligible cart item and requests `preview_order`. The preview is displayed with its total and expiry. Only an explicit `yes` causes `place_order`; over ₹2,000 the UI asks for a second `yes`. The backend validates and consumes the short-lived confirmation atomically.
 5. Search intent can be parsed by Gemini when `GEMINI_API_KEY` is set; otherwise the deterministic parser is used. The model returns a constrained search plan only. The Next.js route executes per-user MCP calls, and backend guardrails remain authoritative. Cart edits and order actions stay in app code; the model cannot place orders. The evaluator exercises the real token/MCP path but never places orders.
+6. Chat can update saved diet and city preferences. Restaurant data currently covers Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, and Pune; unsupported profile cities receive an explanation and the supported list.
 
 ## Trade-offs
 

@@ -6,22 +6,25 @@ This note summarizes the completed Day 2 backend, Day 3 MCP, and Day 4 web/evalu
 
 - `web/` is a Next.js 16 + React 19 + Tailwind app with a split chat/cart view, eval-token/account sign-in, streamed MCP tool traces, order status polling, cart edits, and explicit confirmation.
 - Search results show restaurant names, cities, cuisines, open state, and rating. Dish searches query menus and show safe matches as selectable cards; blocked or missing matches are explained instead of replaced with unrelated dishes.
-- The chat router is deterministic and does not call a hosted LLM. The UI asks for clarification where its intent is ambiguous.
+- Deterministic routing is the fallback. If `GEMINI_API_KEY` is configured, Gemini parses search intent only; the Next.js route still makes authenticated MCP calls and the backend guardrails remain authoritative.
 - Same-origin Next.js routes proxy auth, session/cart reads, chat/MCP calls, and order polling to `BACKEND_URL`. The browser's bearer token is used for backend requests; tool inputs do not accept user IDs.
+- Chat can update saved diet and city preferences. Restaurant listings currently cover Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, and Pune; unsupported profile cities get an explanation and the supported city list.
+- A same-restaurant add preserves current items and adds the selected dish. Cross-restaurant additions are rejected with the attempted dish named, and the stale order preview is cleared.
 - The order flow previews first and waits for an explicit user `yes`; totals above ₹2,000 require another `yes`. Quantity edits and swaps clear prior preview state.
 - `evals/run_eval.py` loads the 40 dataset intents, issues a fresh `/api/eval/token` per case, and calls authenticated MCP search/menu/cart/preview tools. It never calls `place_order`; JSON and Markdown run summaries are written to ignored `evals/runs/`.
 - Evaluation cost is $0 because no hosted model is called. Metrics measure expected intent checks and live MCP integration, not human-rated answer quality.
 - `backend/scripts/run_dev.py` starts Uvicorn with a selector event loop on Windows so psycopg async startup works.
 - The web dependency set is patched; the install audit reported zero vulnerabilities.
-- Auth/session/chat/order proxies share a server-only backend URL resolver. It uses `BACKEND_URL`, defaults to Render in Vercel, and defaults to loopback locally; auth failures return a readable cold-start/backend error.
-- Live frontend: `https://twiggy-genie-zeta-henna.vercel.app`; backend/MCP: `https://twiggy-genie-xv14.onrender.com`. Render `MCP_ALLOWED_HOSTS` must include `twiggy-genie-xv14.onrender.com`, and free-tier cold starts can delay the first request.
+- Auth/session/chat/order proxies share a server-only backend URL resolver. It uses `BACKEND_URL`, defaults to Render in Vercel, and defaults to loopback locally. Login retries 5xx/network failures up to seven times over about 72 seconds and shows progress.
+- Live frontend: `https://twiggy-genie-zeta-henna.vercel.app`; backend/MCP: `https://twiggy-genie-xv14.onrender.com`. Render `MCP_ALLOWED_HOSTS` must include `twiggy-genie-xv14.onrender.com`.
+- Render is on Free compute and its dashboard warns that idle services spin down and first requests can take 50 seconds or more. The retry helps with ordinary cold starts but cannot keep the service awake or fix a startup/database failure. If the retry window expires, inspect Render logs and confirm its `DATABASE_URL` matches the active Neon endpoint. Always-on compute requires a paid plan; external pings use almost all of the 750 free instance hours for one continuously warm service.
 - Incognito E2E verification placed Order #33, then polled it to `ACCEPTED` with 21 MCP calls.
 
 ## Repository and commit
 
 - Repository: `https://github.com/AMAL-KRISHNA-1/twiggy-genie.git`
 - Branch: `main`, tracking `origin/main`
-- The Day 2, Day 3, web, and eval slices are pushed; targeted chat/UI and live-verification documentation fixes are the current changes being prepared.
+- The Day 2, Day 3, web, eval, and follow-up UX fixes are pushed to `main`.
 - Commit identity: `AMAL-KRISHNA-1 <172954601+AMAL-KRISHNA-1@users.noreply.github.com>`.
 
 ## Important files
