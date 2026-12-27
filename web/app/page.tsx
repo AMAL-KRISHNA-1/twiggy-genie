@@ -33,6 +33,9 @@ export default function Home() {
   const [password, setPassword] = useState("");
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
   const [quickEvalOpen, setQuickEvalOpen] = useState(false);
+  const [editingPreferences, setEditingPreferences] = useState(false);
+  const [savingPreferences, setSavingPreferences] = useState(false);
+  const [preferenceNotice, setPreferenceNotice] = useState("");
   const [profile, setProfile] = useState<Record<string, any> | null>(null);
   const [messages, setMessages] = useState<Message[]>([{ id: makeId(), role: "genie", text: "What dish or restaurant are you looking for?" }]);
   const [traces, setTraces] = useState<Trace[]>([]);
@@ -162,6 +165,38 @@ export default function Home() {
     window.localStorage.removeItem("genie-token");
   }
 
+  async function savePreferences(event: FormEvent) {
+    event.preventDefault();
+    if (!token || savingPreferences) return;
+    setSavingPreferences(true);
+    setPreferenceNotice("");
+    try {
+      const response = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          diet,
+          city: city.trim(),
+          budget: Number(budget),
+          allergens: allergens.split(",").map((value) => value.trim()).filter(Boolean),
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(responseMessage(data, "Could not save preferences."));
+      setProfile(data);
+      setConfirmationId(null);
+      setHighValueArmed(false);
+      setPreview(null);
+      await loadSession(token);
+      setEditingPreferences(false);
+      setPreferenceNotice("Preferences saved. Genie will use them for future suggestions.");
+    } catch (error) {
+      setPreferenceNotice(error instanceof Error ? error.message : "Could not save preferences.");
+    } finally {
+      setSavingPreferences(false);
+    }
+  }
+
   async function requestChat(options: { message?: string; action?: string; restaurantId?: string; restaurantName?: string; dishId?: string; quantity?: number }) {
     if (!token || busy) return;
     const message = options.message?.trim() ?? "";
@@ -198,6 +233,14 @@ export default function Home() {
           if (kind === "assistant") assistantText = data.text;
           if (kind === "results") setResults(data);
           if (kind === "cart") setCart(data);
+          if (kind === "profile") {
+            setProfile(data);
+            setDiet(data.diet);
+            setCity(data.city);
+            setBudget(String(data.budget));
+            setAllergens((data.allergens ?? []).join(", "));
+            setPreferenceNotice("Diet preference updated.");
+          }
           if (kind === "confirmation") setPreview(data);
           if (kind === "state") {
             setConfirmationId(data.confirmationId);
@@ -350,7 +393,7 @@ export default function Home() {
           <div className="flex items-center justify-between"><div><h2 className="text-base font-semibold tracking-tight">Your cart</h2><p className="mt-0.5 text-xs text-stone-500">One restaurant per order</p></div><span className="rounded-full bg-cream px-2.5 py-1 text-xs font-semibold text-stone-700">{cart?.items?.reduce((count, line) => count + line.quantity, 0) ?? 0} items</span></div>
           {cart?.items?.length ? <>
             <p className="mt-4 rounded-xl bg-cream px-3 py-2 text-xs font-semibold text-stone-700">Ordering from {cart.restaurant_name ?? cart.restaurant_id}</p>
-            <div className="divide-y divide-stone-100">{cart.items.map((line) => <div key={line.dish_id} className="flex justify-between gap-3 py-2"><div><p className="text-sm font-medium">{line.name}</p><p className="text-xs text-stone-500">Qty {line.quantity} · {money(line.unit_price)} each</p></div><span className="text-sm font-semibold">{money(line.line_total)}</span></div>)}</div>
+            <div className="divide-y divide-stone-100">{cart.items.map((line) => <div key={line.dish_id} className="flex items-center justify-between gap-3 py-2"><div><p className="text-sm font-medium">{line.name}</p><p className="text-xs text-stone-500">Qty {line.quantity} · {money(line.unit_price)} each</p><button type="button" disabled={busy} onClick={() => void requestChat({ action: "remove_item", dishId: line.dish_id })} className="mt-1 text-[11px] font-medium text-stone-500 underline underline-offset-2 hover:text-red-700 disabled:opacity-40">Remove</button></div><span className="text-sm font-semibold">{money(line.line_total)}</span></div>)}</div>
             <div className="mt-1 flex justify-between border-t border-stone-200 pt-2 text-sm font-semibold"><span>Total</span><span>{money(cart.total ?? 0)}</span></div>
           </> : <div className="mt-4 rounded-2xl border border-dashed border-stone-200 bg-[#fcfbf8] px-4 py-5 text-center"><div className="mx-auto grid h-10 w-10 place-items-center rounded-full bg-emerald-50 text-lg text-leaf">+</div><p className="mt-2 text-sm font-semibold text-stone-700">Your cart is empty</p><p className="mt-1 text-xs leading-5 text-stone-500">Pick a dish from the results or tell Genie what you are craving.</p></div>}
           {preview && confirmationId && <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
@@ -370,8 +413,13 @@ export default function Home() {
         </section>
 
         <section className="rounded-3xl border border-emerald-900/10 bg-[#eaf2eb] p-5">
-          <div className="flex items-center justify-between"><div><h2 className="text-sm font-semibold text-ink">Dining preferences</h2><p className="mt-0.5 text-xs text-stone-600">Used to filter menu suggestions</p></div><span className="rounded-full bg-white/80 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-leaf">Active</span></div>
-          <div className="mt-4 grid grid-cols-2 gap-2"><div className="rounded-xl bg-white/80 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">Diet</p><p className="mt-1 text-sm font-semibold capitalize">{profile?.diet ?? diet}</p></div><div className="rounded-xl bg-white/80 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">City</p><p className="mt-1 text-sm font-semibold">{profile?.city ?? city}</p></div><div className="rounded-xl bg-white/80 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">Budget</p><p className="mt-1 text-sm font-semibold">{money(Number(profile?.budget ?? budget))}</p></div><div className="rounded-xl bg-white/80 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">Avoiding</p><p className="mt-1 truncate text-sm font-semibold">{profile?.allergens?.length ? profile.allergens.join(", ") : "No allergens"}</p></div></div>
+          <div className="flex items-center justify-between"><div><h2 className="text-sm font-semibold text-ink">Dining preferences</h2><p className="mt-0.5 text-xs text-stone-600">Used to filter menu suggestions</p></div><button type="button" onClick={() => { setDiet(profile?.diet ?? diet); setCity(profile?.city ?? city); setBudget(String(profile?.budget ?? budget)); setAllergens((profile?.allergens ?? []).join(", ")); setPreferenceNotice(""); setEditingPreferences((open) => !open); }} className="rounded-xl bg-white px-3 py-2 text-xs font-semibold text-leaf shadow-sm transition hover:bg-emerald-50">{editingPreferences ? "Close" : "Edit preferences"}</button></div>
+          {editingPreferences ? <form onSubmit={(event) => void savePreferences(event)} className="mt-4 space-y-3 rounded-2xl bg-white/70 p-3.5">
+            <div className="grid grid-cols-2 gap-3"><label className="text-[11px] font-semibold text-stone-600">Diet<select value={diet} onChange={(event) => setDiet(event.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink"><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option></select></label><label className="text-[11px] font-semibold text-stone-600">City<input value={city} onChange={(event) => setCity(event.target.value)} required className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink" /></label><label className="text-[11px] font-semibold text-stone-600">Budget per order<input value={budget} onChange={(event) => setBudget(event.target.value)} type="number" min="0" required className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink" /></label><label className="text-[11px] font-semibold text-stone-600">Allergens to avoid<input value={allergens} onChange={(event) => setAllergens(event.target.value)} placeholder="peanut, dairy" className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2.5 text-sm text-ink" /></label></div>
+            <p className="text-[10px] leading-4 text-stone-500">Separate allergens with commas. Changing your profile clears any pending order preview.</p>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditingPreferences(false)} className="rounded-lg border border-stone-300 px-3 py-2 text-xs font-semibold text-stone-600">Cancel</button><button disabled={savingPreferences} className="rounded-lg bg-leaf px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50">{savingPreferences ? "Saving…" : "Save preferences"}</button></div>
+          </form> : <div className="mt-4 grid grid-cols-2 gap-2"><div className="rounded-xl bg-white/80 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">Diet</p><p className="mt-1 text-sm font-semibold capitalize">{profile?.diet ?? diet}</p></div><div className="rounded-xl bg-white/80 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">City</p><p className="mt-1 text-sm font-semibold">{profile?.city ?? city}</p></div><div className="rounded-xl bg-white/80 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">Budget</p><p className="mt-1 text-sm font-semibold">{money(Number(profile?.budget ?? budget))}</p></div><div className="rounded-xl bg-white/80 p-3"><p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">Avoiding</p><p className="mt-1 truncate text-sm font-semibold">{profile?.allergens?.length ? profile.allergens.join(", ") : "No allergens"}</p></div></div>}
+          {preferenceNotice && <p className="mt-3 text-xs font-medium text-emerald-900">{preferenceNotice}</p>}
         </section>
       </aside>
     </section>

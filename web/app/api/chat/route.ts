@@ -136,6 +136,25 @@ export async function POST(request: NextRequest) {
         const user = await profile(token);
         const call = (name: string, input: Json = {}) => mcp(token, name, input, trace);
 
+        const dietChange = text.match(/\b(?:change|switch|update|set)\b.*?\b(?:diet|preference|profile)\b.*?\b(non[\s-]?vegetarian|non[\s-]?veg|jain|eggetarian|vegetarian|veg)\b/i);
+        if (dietChange) {
+          const value = dietChange[1].toLowerCase().replace(/[\s-]/g, "");
+          const diet = value === "vegetarian" ? "veg" : value === "nonvegetarian" ? "nonveg" : value;
+          const response = await fetch(`${backendBase}/api/profile`, {
+            method: "PATCH",
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ diet }),
+            cache: "no-store",
+          });
+          const updated = await response.json();
+          if (!response.ok) throw new Error(updated.detail ?? "Could not update your diet preference.");
+          event(controller, "profile", updated);
+          event(controller, "state", { confirmationId: null, highValueArmed: false });
+          event(controller, "assistant", { text: `Done. I updated your diet preference to ${updated.diet}. New menu suggestions will use that profile.` });
+          controller.close();
+          return;
+        }
+
         if (action === "add_item" && typeof dishId === "string") {
           try {
             const cart = await call("add_to_cart", { dish_id: dishId, quantity: Number(quantity) || 1 });
@@ -171,6 +190,21 @@ export async function POST(request: NextRequest) {
               event(controller, "assistant", { text: "I could not add that dish right now. Your cart was left unchanged; please try again or choose another dish." });
             }
           }
+          controller.close();
+          return;
+        }
+
+        if (action === "remove_item" && typeof dishId === "string") {
+          const response = await fetch(`${backendBase}/api/cart/${encodeURIComponent(dishId)}`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          });
+          const updatedCart = await response.json();
+          if (!response.ok) throw new Error(updatedCart.detail ?? "Could not remove that cart item.");
+          event(controller, "cart", updatedCart);
+          event(controller, "state", { confirmationId: null, highValueArmed: false });
+          event(controller, "assistant", { text: "Removed that dish from your cart. The previous order preview was cleared." });
           controller.close();
           return;
         }
