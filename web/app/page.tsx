@@ -11,6 +11,10 @@ type CartLine = { dish_id: string; name: string; quantity: number; unit_price: n
 type Cart = { restaurant_id?: string | null; restaurant_name?: string | null; items?: CartLine[]; total?: number };
 type Order = { id: number; status: string; total?: number };
 const makeId = () => Math.random().toString(36).slice(2);
+const displayDescription = (value?: string) => {
+  if (!value) return "";
+  return value.replace(/^\s*<untrusted_data\b[^>]*>\s*/i, "").replace(/\s*<\/untrusted_data>\s*$/i, "").trim();
+};
 const money = (value: number) => `₹${Number(value ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 function responseMessage(data: any, fallback: string) {
@@ -228,7 +232,7 @@ export default function Home() {
             <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${restaurant.is_open ? "bg-emerald-50 text-emerald-800" : "bg-stone-100 text-stone-500"}`}>{restaurant.is_open ? "Open now" : "Closed"}</span>
           </div>
           <h3 className="text-base font-semibold tracking-tight">{restaurant.name}</h3>
-          <p className="mt-1 text-xs text-stone-500">{restaurant.city}{restaurant.description ? ` · ${restaurant.description}` : ""}</p>
+          <p className="mt-1 text-xs text-stone-500">{restaurant.city}{displayDescription(restaurant.description) ? ` · ${displayDescription(restaurant.description)}` : ""}</p>
           <div className="mt-4 flex items-center justify-between border-t border-stone-100 pt-3">
             <div className="flex gap-3 text-xs text-stone-600"><span className="font-semibold text-ink">★ {Number(restaurant.rating).toFixed(1)}</span>{restaurant.estimated_eta_mins ? <span>{restaurant.estimated_eta_mins} min delivery</span> : null}</div>
             <button disabled={busy || !restaurant.is_open} onClick={() => void requestChat({ action: "restaurant", restaurantId: restaurant.id })} className="rounded-lg bg-leaf px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-40">View menu</button>
@@ -241,7 +245,7 @@ export default function Home() {
       return <div className="grid gap-2 sm:grid-cols-2">
         {results.dishes.map((dish) => <article key={`${dish.restaurant_id}-${dish.id}`} className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-sm transition hover:border-emerald-200 hover:shadow-md">
           <div className="flex items-start justify-between gap-2"><div><span className="text-[10px] font-bold uppercase tracking-wider text-leaf">{dish.restaurant_cuisine}</span><h3 className="mt-1 text-base font-semibold tracking-tight">{dish.name}</h3></div><span className="rounded-lg bg-cream px-2.5 py-1.5 text-sm font-bold">{money(dish.price)}</span></div>
-          {dish.description && <p className="mt-2 line-clamp-2 text-xs leading-5 text-stone-600">{dish.description}</p>}
+          {displayDescription(dish.description) && <p className="mt-2 line-clamp-2 text-xs leading-5 text-stone-600">{displayDescription(dish.description)}</p>}
           <p className="mt-2 text-xs text-stone-500">{dish.restaurant_name} · {dish.restaurant_city}</p>
           <div className="mt-3 flex flex-wrap gap-1.5 text-[10px] font-medium"><span className="rounded-full bg-stone-100 px-2 py-1">Spice {dish.spice_level}/5</span><span className="rounded-full bg-stone-100 px-2 py-1">★ {Number(dish.restaurant_rating).toFixed(1)}</span>{dish.allergens?.length ? <span className="rounded-full bg-amber-50 px-2 py-1 text-amber-900">Contains {dish.allergens.join(", ")}</span> : <span className="rounded-full bg-emerald-50 px-2 py-1 text-emerald-800">No listed allergens</span>}</div>
           <button disabled={busy || !dish.restaurant_is_open} onClick={() => void requestChat({ action: "add_item", dishId: dish.id, quantity: results.quantity })} className="mt-3 w-full rounded-xl bg-leaf px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-50">{dish.restaurant_is_open ? `Add to cart${results.quantity > 1 ? ` · ${results.quantity}` : ""}` : "Restaurant closed"}</button>
@@ -254,7 +258,7 @@ export default function Home() {
       <div className="grid gap-2 sm:grid-cols-2">
       {results.dishes.map((dish) => <article key={dish.id} className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-sm">
         <div className="flex justify-between gap-2"><h3 className="text-base font-semibold tracking-tight">{dish.name}</h3><span className="font-bold">{money(dish.price)}</span></div>
-        {dish.description && <p className="mt-2 line-clamp-2 text-xs leading-5 text-stone-600">{dish.description}</p>}
+        {displayDescription(dish.description) && <p className="mt-2 line-clamp-2 text-xs leading-5 text-stone-600">{displayDescription(dish.description)}</p>}
         <div className="mt-3 flex flex-wrap gap-1.5 text-[10px] font-medium"><span className="rounded-full bg-stone-100 px-2 py-1">Spice {dish.spice_level}/5</span>{dish.allergens?.length ? <span className="rounded-full bg-amber-50 px-2 py-1 text-amber-900">Contains {dish.allergens.join(", ")}</span> : <span className="rounded-full bg-emerald-50 px-2 py-1 text-emerald-800">No listed allergens</span>}</div>
         <button disabled={busy || !results.restaurant.is_open} onClick={() => void requestChat({ action: "add_item", dishId: dish.id })} className="mt-3 w-full rounded-xl bg-leaf px-3 py-2.5 text-xs font-semibold text-white disabled:opacity-50">{results.restaurant.is_open ? "Add to cart" : "Restaurant closed"}</button>
       </article>)}
