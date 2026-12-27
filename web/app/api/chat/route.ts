@@ -47,7 +47,7 @@ async function profile(token: string) {
 }
 
 const STOP_WORDS = new Set([
-  "add", "all", "and", "any", "are", "best", "bring", "can", "find", "five", "for", "four", "get", "give", "good", "highest", "i", "in", "is", "jain", "me", "menu", "near", "nearby", "of", "one", "open", "order", "places", "place", "please", "rated", "rating", "restaurant", "restaurants", "show", "some", "something", "south", "spicy", "the", "three", "to", "top", "two", "under", "vegetarian", "veg", "within", "what", "want", "with", "below", "fresh", "light", "cuisine", "food", "eggetarian", "nonveg", "chinese", "italian", "mexican", "thai", "indian",
+  "add", "all", "and", "any", "are", "available", "best", "bring", "can", "delicious", "dish", "dishes", "five", "for", "four", "get", "give", "good", "highest", "i", "in", "is", "jain", "list", "me", "meal", "meals", "menu", "near", "nearby", "of", "one", "open", "order", "options", "places", "place", "please", "rated", "rating", "recommend", "restaurant", "restaurants", "show", "some", "something", "south", "spicy", "suggest", "the", "there", "three", "to", "top", "two", "under", "vegetarian", "veg", "within", "what", "which", "want", "with", "below", "fresh", "light", "cuisine", "food", "foods", "eggetarian", "nonveg", "chinese", "italian", "mexican", "thai", "indian", "anything",
 ]);
 const CUISINES = ["south indian", "north indian", "chinese", "italian", "mexican", "thai"];
 const ALLERGEN_ALIASES: Record<string, string> = { peanuts: "peanut", "tree nuts": "tree_nut", "tree nut": "tree_nut", milk: "dairy" };
@@ -58,10 +58,16 @@ function normalizeAllergen(value: string) {
 }
 
 function queryTerms(text: string) {
+  const aliases: Record<string, string> = { biriyani: "biryani", noodles: "noodle" };
   return text
     .toLowerCase()
-    .match(/[a-z]+/g)?.filter((word) => word.length > 2 && !STOP_WORDS.has(word))
-    .map((word) => (word.endsWith("ies") ? `${word.slice(0, -3)}y` : word.endsWith("s") ? word.slice(0, -1) : word)) ?? [];
+    .match(/[a-z]+/g)?.map((word) => word.endsWith("ies")
+      ? `${word.slice(0, -3)}y`
+      : /(?:ches|shes|xes|zes)$/.test(word)
+        ? word.slice(0, -2)
+        : word.endsWith("s") ? word.slice(0, -1) : word)
+    .map((word) => aliases[word] ?? word)
+    .filter((word) => word.length > 2 && !STOP_WORDS.has(word)) ?? [];
 }
 
 function dietAllows(user: Json, dish: Json) {
@@ -253,7 +259,7 @@ export async function POST(request: NextRequest) {
           return;
         }
 
-        const limit = text.match(/\b(?:under|below|within)\s*₹?\s*(\d+)/i);
+        const limit = text.match(/\b(?:under|below|within|less\s+than|up\s+to|at\s+most)\s*(?:₹|rs\.?|inr)?\s*(\d+)/i);
         const cuisine = CUISINES.find((word) => lower.includes(word));
         const searchInput: Json = { city: user.city, diet: user.diet, is_open: true };
         if (limit) searchInput.max_price = Number(limit[1]);
@@ -267,7 +273,8 @@ export async function POST(request: NextRequest) {
         }
 
         const terms = queryTerms(text).filter((term) => !CUISINES.some((c) => c.split(" ").includes(term)));
-        const restaurantIntent = /\b(?:find|show|list)\s+(?:some\s+)?restaurants?\b|\brestaurants?\s+(?:called|named)\b|\bcuisines?\b/i.test(lower);
+        const restaurantIntent = /\b(?:find|show|list|what|which)\s+(?:(?:some|are|the|available|open)\s+)*restaurants?\b|\brestaurants?\s+(?:called|named)\b|\bcuisines?\b/i.test(lower);
+        const broadDishIntent = Boolean(limit) || /\b(?:food|foods|dish|dishes|meal|meals|menu|options)\b|\bwhat\s+can\s+i\s+eat\b/i.test(lower);
         if (restaurantIntent) {
           const matches = terms.length
             ? restaurants.filter((restaurant: Json) => terms.every((term) => `${restaurant.name} ${restaurant.cuisine}`.toLowerCase().includes(term)))
@@ -282,7 +289,7 @@ export async function POST(request: NextRequest) {
           controller.close();
           return;
         }
-        if (!terms.length) {
+        if (!terms.length && !broadDishIntent) {
           event(controller, "results", { type: "restaurants", restaurants: restaurants.slice(0, 12) });
           const summary = restaurants.slice(0, 12).map((restaurant: Json) => `${restaurant.name} — ${restaurant.city}, ${restaurant.cuisine}; ${restaurant.is_open ? "open" : "closed"}; rating ${Number(restaurant.rating).toFixed(1)}`).join("\n");
           event(controller, "assistant", { text: `Restaurant options:\n${summary}` });
@@ -292,40 +299,57 @@ export async function POST(request: NextRequest) {
 
         const safeMatches: Json[] = [];
         const blockedMatches: Array<{ name: string; reasons: string[] }> = [];
-        for (const restaurant of restaurants.slice(0, 20)) {
-          const menu = await call("get_menu", { restaurant_id: restaurant.id });
-          for (const dish of menu.dishes as Json[]) {
-            const dishName = String(dish.name).toLowerCase();
-            if (!terms.every((term) => dishName.includes(term))) continue;
-            const reasons = blockReasons(user, dish);
-            if (reasons.length || !dish.eligible_for_profile) {
-              blockedMatches.push({ name: dish.name, reasons: reasons.length ? reasons : ["profile rules"] });
-              continue;
+        let overBudgetCount = 0;
+        const menuCandidates = restaurants.slice(0, 20);
+        for (let offset = 0; offset < menuCandidates.length; offset += 5) {
+          const batch = menuCandidates.slice(offset, offset + 5);
+          const menus = await Promise.all(batch.map(async (restaurant: Json) => ({
+            restaurant,
+            menu: await call("get_menu", { restaurant_id: restaurant.id }),
+          })));
+          for (const { restaurant, menu } of menus) {
+            for (const dish of menu.dishes as Json[]) {
+              const dishName = String(dish.name).toLowerCase();
+              if (terms.length && !terms.every((term) => dishName.includes(term))) continue;
+              if (limit && Number(dish.price) > Number(limit[1])) {
+                overBudgetCount += 1;
+                continue;
+              }
+              const reasons = blockReasons(user, dish);
+              if (reasons.length || !dish.eligible_for_profile) {
+                blockedMatches.push({ name: dish.name, reasons: reasons.length ? reasons : ["profile rules"] });
+                continue;
+              }
+              safeMatches.push({
+                ...dish,
+                restaurant_id: restaurant.id,
+                restaurant_name: restaurant.name,
+                restaurant_city: restaurant.city,
+                restaurant_cuisine: restaurant.cuisine,
+                restaurant_rating: restaurant.rating,
+                restaurant_is_open: restaurant.is_open,
+              });
             }
-            safeMatches.push({
-              ...dish,
-              restaurant_id: restaurant.id,
-              restaurant_name: restaurant.name,
-              restaurant_city: restaurant.city,
-              restaurant_cuisine: restaurant.cuisine,
-              restaurant_rating: restaurant.rating,
-              restaurant_is_open: restaurant.is_open,
-            });
           }
         }
 
         if (safeMatches.length) {
+          safeMatches.sort((a, b) => Number(b.rating ?? 0) - Number(a.rating ?? 0) || Number(b.restaurant_rating ?? 0) - Number(a.restaurant_rating ?? 0) || Number(a.price ?? 0) - Number(b.price ?? 0));
           event(controller, "results", { type: "dishes", dishes: safeMatches.slice(0, 24), quantity: requestedQuantity(text) });
           const reasons = Array.from(new Set<string>(blockedMatches.flatMap((match) => match.reasons)));
           const blockedNote = blockedMatches.length ? ` I left out ${blockedMatches.length} matching dish(es) because they conflict with your profile (${reasons.join("; ")}).` : "";
-          event(controller, "assistant", { text: `I found ${safeMatches.length} matching dish(es) that fit your profile.${blockedNote} Choose one below to add it to your cart.` });
+          const budgetNote = limit ? ` under \u20B9${Number(limit[1]).toLocaleString("en-IN")}` : "";
+          const queryNote = terms.length ? `matching “${terms.join(" ")}"` : "available";
+          event(controller, "assistant", { text: `I found ${safeMatches.length} profile-safe ${queryNote} dish(es)${budgetNote} in ${user.city}.${blockedNote} Choose one below to add it to your cart.` });
         } else if (blockedMatches.length) {
           const first = blockedMatches[0];
           event(controller, "assistant", {
-            text: `I found ${first.name}, but your ${first.reasons.join(" and ")} profile blocks it, so I will not add it. There are no matching safe dishes in the restaurants I checked. Try another dish or change the search.`,
+            text: `I found ${first.name}, but your ${first.reasons.join(" and ")} profile blocks it, so I will not add it. I checked ${user.city} and found no matching safe dishes${limit ? ` under \u20B9${Number(limit[1]).toLocaleString("en-IN")}` : ""}. Try another dish or ask me to search another city.`,
           });
+        } else if (broadDishIntent && limit && overBudgetCount) {
+          event(controller, "assistant", { text: `I checked open menus in ${user.city}, but no dishes under \u20B9${Number(limit[1]).toLocaleString("en-IN")} matched your profile. Try a higher budget or ask for a specific dish.` });
         } else {
-          event(controller, "assistant", { text: `I checked the menus in ${restaurants.length} open restaurant(s), but found no dish matching “${terms.join(" ")}” that fits your profile. I did not substitute an unrelated dish.` });
+          event(controller, "assistant", { text: `I checked open menus in ${user.city}, but found no dish matching “${terms.join(" ")}” that fits your profile. I did not substitute an unrelated dish. Want me to search another city?` });
         }
       } catch (error) {
         event(controller, "error", { text: error instanceof Error ? error.message : "Something went wrong." });
